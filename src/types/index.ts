@@ -19,6 +19,7 @@ export interface AccountHead {
 
 export interface FinancialYear {
   id?: number;
+  societyId?: number;
   name: string; // e.g. "2026-2027"
   startYear: number; // e.g. 2026
   startDate: string; // "YYYY-04-01"
@@ -32,6 +33,7 @@ export interface FinancialYear {
 
 export interface DayHeadAmount {
   id?: number;
+  societyId?: number;
   dayEntryId?: number;
   financialYearId: number;
   date: string; // "YYYY-MM-DD"
@@ -42,6 +44,7 @@ export interface DayHeadAmount {
 
 export interface DayEntry {
   id?: number;
+  societyId?: number;
   financialYearId: number;
   date: string; // "YYYY-MM-DD"
   dayNumber: number; // 1 to 365/366
@@ -82,6 +85,15 @@ export interface SocietySettings {
   appPin?: string;
   usePin: boolean;
   customHeadNames?: Record<string, { nameEn?: string; nameTa?: string }>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface OtherHeadItem {
+  key: string; // e.g. "C17", "C17_2", "D29", "D29_2"
+  category: 'credit' | 'debit';
+  description: string; // custom heading name
+  amount: number;
 }
 
 export interface MonthSummary {

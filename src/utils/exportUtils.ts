@@ -145,7 +145,21 @@ export async function exportYearToCsv(financialYearId: number, lang: 'ta' | 'en'
       day.totalCredit.toFixed(2),
       day.totalDebit.toFixed(2),
       day.closingBalance.toFixed(2),
-      ...headCodes.map(code => (headAmountsMap[code] || 0).toFixed(2)),
+      ...headCodes.map(code => {
+        if (code === 'C17') {
+          const sum = dayHeads
+            .filter(r => r.headCode === 'C17' || r.headCode.startsWith('C17_'))
+            .reduce((a, b) => a + b.amount, 0);
+          return sum.toFixed(2);
+        }
+        if (code === 'D29') {
+          const sum = dayHeads
+            .filter(r => r.headCode === 'D29' || r.headCode.startsWith('D29_'))
+            .reduce((a, b) => a + b.amount, 0);
+          return sum.toFixed(2);
+        }
+        return (headAmountsMap[code] || 0).toFixed(2);
+      }),
       `"${(day.remarks || '').replace(/"/g, '""')}"`,
     ];
     rows.push(row);

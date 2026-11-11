@@ -1,19 +1,33 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Language, FinancialYear, SocietySettings } from '../types';
 import { getTranslation, translations } from '../utils/i18n';
-import { db, getOrCreateSocietySettings } from '../data/db';
+import { 
+  db, 
+  getAllSocieties, 
+  getOrCreateSocietySettings, 
+  createSociety as dbCreateSociety, 
+  deleteSociety as dbDeleteSociety, 
+  createFinancialYear 
+} from '../data/db';
 import { getCurrentFinancialYearStart } from '../utils/dateUtils';
-import { loadDemoFinancialYear } from '../data/seedData';
 
 interface AppContextType {
   language: Language;
   setLanguage: (lang: Language) => void;
   t: (key: keyof typeof translations['en']) => string;
 
+  // Multiple Societies
+  societies: SocietySettings[];
+  currentSociety: SocietySettings | null;
+  switchSociety: (societyId: number) => Promise<void>;
+  createSociety: (data: Partial<SocietySettings>) => Promise<SocietySettings>;
+  deleteSociety: (societyId: number) => Promise<void>;
+  refreshSocieties: () => Promise<void>;
+
   financialYears: FinancialYear[];
   currentFinancialYear: FinancialYear | null;
   setCurrentFinancialYear: (fy: FinancialYear | null) => void;
-  refreshFinancialYears: () => Promise<void>;
+  refreshFinancialYears: (targetSocietyId?: number) => Promise<void>;
 
   societySettings: SocietySettings | null;
   updateSocietySettings: (settings: SocietySettings) => Promise<void>;
@@ -36,6 +50,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [language, setLanguageState] = useState<Language>(() => {
     return (localStorage.getItem('milkdaybook_lang') as Language) || 'ta';
   });
+
+  const [societies, setSocieties] = useState<SocietySettings[]>([]);
+  const [currentSociety, setCurrentSociety] = useState<SocietySettings | null>(null);
 
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>([]);
   const [currentFinancialYear, setCurrentFinancialYear] = useState<FinancialYear | null>(null);
@@ -61,20 +78,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 4000);
   };
 
-  const refreshFinancialYears = async () => {
-    const years = await db.financialYears.toArray();
+  const refreshSocieties = async () => {
+    const socList = await getAllSocieties();
+    setSocieties(socList);
+    if (socList.length > 0 && (!currentSociety || !socList.some(s => s.id === currentSociety.id))) {
+      const savedSocId = localStorage.getItem('milkdaybook_active_society_id');
+      const active = (savedSocId && socList.find(s => s.id === parseInt(savedSocId, 10))) || socList[0];
+      setCurrentSociety(active);
+      setSocietySettings(active);
+    }
+  };
+
+  const refreshFinancialYears = async (targetSocietyId?: number) => {
+    const socId = targetSocietyId ?? currentSociety?.id;
+    let years: FinancialYear[] = [];
+    if (socId) {
+      years = await db.financialYears.where('societyId').equals(socId).toArray();
+    } else {
+      years = await db.financialYears.toArray();
+    }
     setFinancialYears(years);
     if (years.length > 0) {
       if (!currentFinancialYear || !years.some(y => y.id === currentFinancialYear.id)) {
-        // Default to active or most recent year
         const openYear = years.find(y => y.status === 'open') || years[years.length - 1];
         setCurrentFinancialYear(openYear);
-        if (!selectedDate && openYear) {
+        if (openYear && !selectedDate) {
           setSelectedDate(openYear.startDate);
         }
       }
     } else {
       setCurrentFinancialYear(null);
+    }
+  };
+
+  const switchSociety = async (societyId: number) => {
+    setLoading(true);
+    try {
+      const target = societies.find(s => s.id === societyId) || await db.societySettings.get(societyId);
+      if (target) {
+        setCurrentSociety(target);
+        setSocietySettings(target);
+        localStorage.setItem('milkdaybook_active_society_id', String(societyId));
+
+        let years = await db.financialYears.where('societyId').equals(societyId).toArray();
+        if (years.length === 0) {
+          const startYear = getCurrentFinancialYearStart();
+          const cleanYear = await createFinancialYear(startYear, 0, societyId);
+          years = [cleanYear];
+        }
+        setFinancialYears(years);
+        const defaultYear = years.find(y => y.status === 'open') || years[0];
+        setCurrentFinancialYear(defaultYear);
+        setSelectedDate(defaultYear ? defaultYear.startDate : '');
+        showNotification(
+          `${language === 'ta' ? target.societyNameTa : target.societyNameEn} — ${t('currentSociety')}`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      showNotification(err.message || 'Error switching society', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const createSociety = async (data: Partial<SocietySettings>): Promise<SocietySettings> => {
+    setLoading(true);
+    try {
+      const newSoc = await dbCreateSociety(data);
+      const socList = await getAllSocieties();
+      setSocieties(socList);
+      
+      // Auto-create initial clean financial year for the new society
+      const startYear = getCurrentFinancialYearStart();
+      await createFinancialYear(startYear, 0, newSoc.id!);
+
+      await switchSociety(newSoc.id!);
+      showNotification(t('societyCreated'), 'success');
+      return newSoc;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const deleteSociety = async (societyId: number): Promise<void> => {
+    if (societies.length <= 1) {
+      showNotification(t('cannotDeleteLastSociety'), 'error');
+      return;
+    }
+    setLoading(true);
+    try {
+      await dbDeleteSociety(societyId);
+      const socList = await getAllSocieties();
+      setSocieties(socList);
+      const nextSoc = socList[0];
+      await switchSociety(nextSoc.id!);
+      showNotification('Society deleted successfully.', 'success');
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to delete society', 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -86,6 +189,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       settings.id = id;
     }
     setSocietySettings(settings);
+    setCurrentSociety(settings);
+    await refreshSocieties();
     showNotification(t('settingsSaved'), 'success');
   };
 
@@ -94,21 +199,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async function init() {
       setLoading(true);
       try {
-        const settings = await getOrCreateSocietySettings();
-        setSocietySettings(settings);
+        const socList = await getAllSocieties();
+        setSocieties(socList);
 
-        let years = await db.financialYears.toArray();
-        if (years.length === 0) {
-          // Auto load demo/initial data for smooth first-time experience
-          await loadDemoFinancialYear();
-          years = await db.financialYears.toArray();
-        }
+        const savedSocId = localStorage.getItem('milkdaybook_active_society_id');
+        const activeSoc = (savedSocId && socList.find(s => s.id === parseInt(savedSocId, 10))) || socList[0];
+        setCurrentSociety(activeSoc);
+        setSocietySettings(activeSoc);
 
-        setFinancialYears(years);
-        if (years.length > 0) {
+        if (activeSoc && activeSoc.id) {
+          let years = await db.financialYears.where('societyId').equals(activeSoc.id).toArray();
+          if (years.length === 0) {
+            const startYear = getCurrentFinancialYearStart();
+            const cleanYear = await createFinancialYear(startYear, 0, activeSoc.id);
+            years = [cleanYear];
+          }
+
+          setFinancialYears(years);
           const defaultYear = years.find(y => y.status === 'open') || years[0];
           setCurrentFinancialYear(defaultYear);
-          setSelectedDate(defaultYear.startDate);
+          if (defaultYear) {
+            setSelectedDate(defaultYear.startDate);
+          }
         }
       } catch (err) {
         console.error('Initialization error:', err);
@@ -125,6 +237,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         language,
         setLanguage,
         t,
+        societies,
+        currentSociety,
+        switchSociety,
+        createSociety,
+        deleteSociety,
+        refreshSocieties,
         financialYears,
         currentFinancialYear,
         setCurrentFinancialYear,

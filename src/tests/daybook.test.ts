@@ -5,7 +5,10 @@ import {
   createFinancialYear, 
   saveDayEntryWithHeads, 
   getAnnualReportData, 
-  copyPreviousDayData 
+  copyPreviousDayData,
+  createSociety,
+  getAllSocieties,
+  deleteSociety
 } from '../data/db';
 import { 
   isFinancialYearLeap, 
@@ -252,6 +255,82 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(copied?.milkPurchaseLitres).toBe(500);
     expect(copied?.milkPurchaseAmount).toBe(17500);
     expect(copied?.headAmounts['C02']?.amount).toBe(1500);
+  });
+
+  // Test Case 15: Multiple societies support
+  it('TC15: Multiple societies each store data separately with isolated financial years', async () => {
+    const soc1 = await createSociety({
+      societyNameTa: 'சங்கம் 1',
+      societyNameEn: 'Society One',
+      registrationNumber: 'MPCS/001',
+    });
+    const soc2 = await createSociety({
+      societyNameTa: 'சங்கம் 2',
+      societyNameEn: 'Society Two',
+      registrationNumber: 'MPCS/002',
+    });
+
+    expect(soc1.id).toBeDefined();
+    expect(soc2.id).toBeDefined();
+
+    // Create same year (2026) for both societies with different opening balances
+    const fy1 = await createFinancialYear(2026, 10000, soc1.id!);
+    const fy2 = await createFinancialYear(2026, 25000, soc2.id!);
+
+    expect(fy1.societyId).toBe(soc1.id);
+    expect(fy2.societyId).toBe(soc2.id);
+
+    // Verify day 1 opening balances are separate
+    const day1Soc1 = await db.dayEntries.where({ financialYearId: fy1.id!, date: '2026-04-01' }).first();
+    const day1Soc2 = await db.dayEntries.where({ financialYearId: fy2.id!, date: '2026-04-01' }).first();
+
+    expect(day1Soc1?.openingBalance).toBe(10000);
+    expect(day1Soc2?.openingBalance).toBe(25000);
+
+    // Verify querying by society returns only its financial years
+    const soc1Years = await db.financialYears.where('societyId').equals(soc1.id!).toArray();
+    const soc2Years = await db.financialYears.where('societyId').equals(soc2.id!).toArray();
+
+    expect(soc1Years.length).toBe(1);
+    expect(soc2Years.length).toBe(1);
+    expect(soc1Years[0].openingBalance).toBe(10000);
+    expect(soc2Years[0].openingBalance).toBe(25000);
+  });
+
+  // Test Case 16: Multiple Other Credit & Debit items
+  it('TC16: Multiple Other Credit and Debit items are supported, summed, and aggregated in annual reports', async () => {
+    const fy = await createFinancialYear(2026, 5000);
+    const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+
+    // Save Day 1 with multiple others: C17 (450), C17_2 (800) and D29 (200), D29_2 (1500)
+    await saveDayEntryWithHeads(day1!, {
+      'C17': { amount: 450, description: 'Gunny bag auction' },
+      'C17_2': { amount: 800, description: 'Scrap metal sales' },
+      'D29': { amount: 200, description: 'Flag day donation' },
+      'D29_2': { amount: 1500, description: 'Office whitewashing' },
+    });
+
+    const updatedDay1 = await db.dayEntries.get(day1!.id!);
+    // Total credit = 450 + 800 = 1250
+    expect(updatedDay1?.totalCredit).toBe(1250);
+    // Total debit = 200 + 1500 = 1700
+    expect(updatedDay1?.totalDebit).toBe(1700);
+    // Closing = 5000 + 1250 - 1700 = 4550
+    expect(updatedDay1?.closingBalance).toBe(4550);
+
+    // Verify Annual Report aggregates them under C17 and D29
+    const report = await getAnnualReportData(fy.id!);
+    const c17Summary = report.creditSummaries.find(s => s.head.code === 'C17');
+    const d29Summary = report.debitSummaries.find(s => s.head.code === 'D29');
+
+    expect(c17Summary?.annualTotal).toBe(1250);
+    expect(c17Summary?.descriptions?.length).toBe(2);
+    expect(c17Summary?.descriptions?.some(d => d.description === 'Gunny bag auction')).toBe(true);
+    expect(c17Summary?.descriptions?.some(d => d.description === 'Scrap metal sales')).toBe(true);
+
+    expect(d29Summary?.annualTotal).toBe(1700);
+    expect(d29Summary?.descriptions?.length).toBe(2);
+    expect(d29Summary?.descriptions?.some(d => d.description === 'Office whitewashing')).toBe(true);
   });
 });
 

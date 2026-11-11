@@ -161,6 +161,25 @@ export const translations = {
     saveSettings: 'Save Society Settings',
     settingsSaved: 'Settings saved successfully!',
 
+    // Multiple Societies
+    switchSociety: 'Switch Society',
+    allSocieties: 'All Societies',
+    addSociety: 'Add New Society',
+    deleteSociety: 'Delete Society',
+    deleteSocietyConfirm: 'Are you sure you want to delete this society and all its financial years and daily entries?',
+    societyCreated: 'New society created successfully!',
+    currentSociety: 'Active Society',
+    cannotDeleteLastSociety: 'Cannot delete the only remaining society.',
+
+    // Multiple Others & Formula
+    addOtherCredit: '+ Add Other Credit Heading',
+    addOtherDebit: '+ Add Other Debit Heading',
+    otherCreditTitle: 'Other Credit Receipts (Custom Heads)',
+    otherDebitTitle: 'Other Debit Payments (Custom Heads)',
+    customHeadName: 'Heading Name / Description',
+    formulaHelper: 'Formula Calculator (e.g. =100 x 32)',
+    formulaResult: 'Calculated Result',
+
     // Common Buttons
     save: 'Save',
     cancel: 'Cancel',
@@ -332,6 +351,25 @@ export const translations = {
     enablePin: 'தொடக்கத்தில் PIN பூட்டை இயக்கு',
     saveSettings: 'அமைப்புகளை சேமிக்க',
     settingsSaved: 'அமைப்புகள் சேமிக்கப்பட்டன!',
+
+    // Multiple Societies
+    switchSociety: 'சங்கத்தை மாற்றுக',
+    allSocieties: 'அனைத்து சங்கங்கள்',
+    addSociety: 'புதிய சங்கம் சேர்க்க',
+    deleteSociety: 'சங்கத்தை நீக்குக',
+    deleteSocietyConfirm: 'இந்த சங்கத்தையும் அதன் அனைத்து நிதியாண்டு கணக்குகளையும் நிரந்தரமாக நீக்க விரும்புகிறீர்களா?',
+    societyCreated: 'புதிய சங்கம் வெற்றிகரமாக சேர்க்கப்பட்டது!',
+    currentSociety: 'செயலில் உள்ள சங்கம்',
+    cannotDeleteLastSociety: 'இருப்பில் உள்ள ஒரே சங்கத்தை நீக்க முடியாது.',
+
+    // Multiple Others & Formula
+    addOtherCredit: '+ பிற வரவு தலைப்பு சேர்க்க',
+    addOtherDebit: '+ பிற செலவு தலைப்பு சேர்க்க',
+    otherCreditTitle: 'இதர வரவு இனங்கள் (கூடுதல் தலைப்புகள்)',
+    otherDebitTitle: 'இதர செலவு இனங்கள் (கூடுதல் தலைப்புகள்)',
+    customHeadName: 'தலைப்பு பெயர் / விவரம்',
+    formulaHelper: 'சூத்திரக் கணக்கீடு (எ.கா. =100 x 32)',
+    formulaResult: 'கணக்கிடப்பட்ட தொகை',
 
     // Common Buttons
     save: 'சேமி',

@@ -13,6 +13,7 @@ import { formatDateDisplay } from '../utils/dateUtils';
 import { generateDailyDayBookPdf } from '../utils/pdfGenerator';
 import { NegativeBalanceModal } from '../components/NegativeBalanceModal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { FormulaInput } from '../components/FormulaInput';
 import { 
   Save, 
   Copy, 
@@ -29,7 +30,9 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Eye,
-  EyeOff
+  EyeOff,
+  Plus,
+  Trash2
 } from 'lucide-react';
 
 export const DailyEntryScreen: React.FC = () => {
@@ -143,8 +146,8 @@ export const DailyEntryScreen: React.FC = () => {
   };
 
   // Update a head amount
-  const handleHeadAmountChange = (code: string, amountVal: string) => {
-    const val = parseFloat(amountVal) || 0;
+  const handleHeadAmountChange = (code: string, amountVal: number | string) => {
+    const val = typeof amountVal === 'number' ? amountVal : parseFloat(amountVal) || 0;
     setHeadAmounts(prev => ({
       ...prev,
       [code]: {
@@ -165,20 +168,64 @@ export const DailyEntryScreen: React.FC = () => {
     }));
   };
 
+  // Fixed heads (excluding C17 and D29 which are handled in the dynamic multiple others sections)
+  const fixedCreditHeads = useMemo(() => CREDIT_HEADS.filter(h => h.code !== 'C17'), []);
+  const otherCreditKeys = useMemo(() => {
+    const keys = Object.keys(headAmounts).filter(k => k === 'C17' || k.startsWith('C17_'));
+    return keys.length > 0 ? keys : ['C17'];
+  }, [headAmounts]);
+
+  const fixedDebitHeads = useMemo(() => DEBIT_HEADS.filter(h => h.code !== 'D29'), []);
+  const otherDebitKeys = useMemo(() => {
+    const keys = Object.keys(headAmounts).filter(k => k === 'D29' || k.startsWith('D29_'));
+    return keys.length > 0 ? keys : ['D29'];
+  }, [headAmounts]);
+
+  const handleAddOtherCredit = () => {
+    const newKey = `C17_${Date.now()}`;
+    setHeadAmounts(prev => ({
+      ...prev,
+      [newKey]: { amount: 0, description: '' },
+    }));
+  };
+
+  const handleRemoveOtherCredit = (key: string) => {
+    setHeadAmounts(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleAddOtherDebit = () => {
+    const newKey = `D29_${Date.now()}`;
+    setHeadAmounts(prev => ({
+      ...prev,
+      [newKey]: { amount: 0, description: '' },
+    }));
+  };
+
+  const handleRemoveOtherDebit = (key: string) => {
+    setHeadAmounts(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   // Compute live totals
   const liveTotals = useMemo(() => {
     if (!dayEntry) return { totalCredit: 0, totalDebit: 0, closingBalance: 0, isNegative: false };
 
     let creditSum = new Decimal(0);
-    for (const head of CREDIT_HEADS) {
-      const amt = headAmounts[head.code]?.amount || 0;
-      if (amt > 0) creditSum = creditSum.add(amt);
-    }
-
     let debitSum = new Decimal(0);
-    for (const head of DEBIT_HEADS) {
-      const amt = headAmounts[head.code]?.amount || 0;
-      if (amt > 0) debitSum = debitSum.add(amt);
+
+    for (const [code, val] of Object.entries(headAmounts)) {
+      if (code.startsWith('C') && (val.amount || 0) > 0) {
+        creditSum = creditSum.add(val.amount);
+      } else if (code.startsWith('D') && (val.amount || 0) > 0) {
+        debitSum = debitSum.add(val.amount);
+      }
     }
 
     const opening = new Decimal(dayEntry.openingBalance || 0);
@@ -196,20 +243,16 @@ export const DailyEntryScreen: React.FC = () => {
   const executeSave = async (status: EntryStatus) => {
     if (!dayEntry || !currentFinancialYear) return;
 
-    // Validation 1: Description for C17 Others-1
-    const c17 = headAmounts['C17'];
-    if ((c17?.amount || 0) > 0 && !c17?.description?.trim()) {
-      showNotification('Credit Others-1 (C17): ' + t('descriptionRequired'), 'error');
-      setActiveSection('credit');
-      return;
-    }
-
-    // Validation 2: Description for D29 Others
-    const d29 = headAmounts['D29'];
-    if ((d29?.amount || 0) > 0 && !d29?.description?.trim()) {
-      showNotification('Debit Others (D29): ' + t('descriptionRequired'), 'error');
-      setActiveSection('debit');
-      return;
+    // Validation: Description required for all Other Credit and Other Debit items with positive amount
+    for (const [code, val] of Object.entries(headAmounts)) {
+      if ((code.startsWith('C17') || code.startsWith('D29')) && (val.amount || 0) > 0 && !val.description?.trim()) {
+        showNotification(
+          `${t('descriptionRequired')} (${code.startsWith('C') ? t('otherCreditTitle') : t('otherDebitTitle')})`,
+          'error'
+        );
+        setActiveSection(code.startsWith('C') ? 'credit' : 'debit');
+        return;
+      }
     }
 
     // Validation 3: Negative closing balance prompt
@@ -437,8 +480,10 @@ export const DailyEntryScreen: React.FC = () => {
                 type="number"
                 step="0.01"
                 min="0"
-                value={dayEntry.openingBalance}
+                inputMode="decimal"
+                value={dayEntry.openingBalance || ''}
                 onChange={e => handleMilkChange('openingBalance', e.target.value)}
+                placeholder="0.00"
                 className="w-36 px-3 py-1.5 rounded-xl border border-emerald-300 bg-white font-bold text-lg text-emerald-900 focus:outline-emerald-500"
               />
             </div>
@@ -533,6 +578,7 @@ export const DailyEntryScreen: React.FC = () => {
                     type="number"
                     step="0.1"
                     min="0"
+                    inputMode="decimal"
                     disabled={isLocked}
                     value={dayEntry.milkPurchaseLitres || ''}
                     onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
@@ -541,16 +587,13 @@ export const DailyEntryScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                  <FormulaInput
                     disabled={isLocked}
                     value={dayEntry.milkPurchaseAmount || ''}
-                    onChange={e => handleMilkChange('milkPurchaseAmount', e.target.value)}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    onChange={val => handleMilkChange('milkPurchaseAmount', val)}
+                    placeholder="0.00 (e.g. =100 x 32)"
+                    className="w-full"
                   />
                 </div>
               </div>
@@ -573,6 +616,7 @@ export const DailyEntryScreen: React.FC = () => {
                     type="number"
                     step="0.1"
                     min="0"
+                    inputMode="decimal"
                     disabled={isLocked}
                     value={dayEntry.localSalesLitres || ''}
                     onChange={e => handleMilkChange('localSalesLitres', e.target.value)}
@@ -581,16 +625,13 @@ export const DailyEntryScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-emerald-800 block mb-1">Amount (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <label className="text-[10px] text-emerald-800 block mb-1">Amount (₹) / Formula</label>
+                  <FormulaInput
                     disabled={isLocked}
                     value={dayEntry.localSalesAmount || ''}
-                    onChange={e => handleMilkChange('localSalesAmount', e.target.value)}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    onChange={val => handleMilkChange('localSalesAmount', val)}
+                    placeholder="0.00 (e.g. =100 x 32)"
+                    className="w-full"
                   />
                 </div>
               </div>
@@ -608,6 +649,7 @@ export const DailyEntryScreen: React.FC = () => {
                     type="number"
                     step="0.1"
                     min="0"
+                    inputMode="decimal"
                     disabled={isLocked}
                     value={dayEntry.unionSalesLitres || ''}
                     onChange={e => handleMilkChange('unionSalesLitres', e.target.value)}
@@ -616,16 +658,13 @@ export const DailyEntryScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                  <FormulaInput
                     disabled={isLocked}
                     value={dayEntry.unionSalesAmount || ''}
-                    onChange={e => handleMilkChange('unionSalesAmount', e.target.value)}
+                    onChange={val => handleMilkChange('unionSalesAmount', val)}
                     placeholder="0.00"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    className="w-full"
                   />
                 </div>
               </div>
@@ -648,6 +687,7 @@ export const DailyEntryScreen: React.FC = () => {
                     type="number"
                     step="0.1"
                     min="0"
+                    inputMode="decimal"
                     disabled={isLocked}
                     value={dayEntry.freeGiftLitres || ''}
                     onChange={e => handleMilkChange('freeGiftLitres', e.target.value)}
@@ -656,16 +696,13 @@ export const DailyEntryScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                  <FormulaInput
                     disabled={isLocked}
                     value={dayEntry.freeGiftAmount || ''}
-                    onChange={e => handleMilkChange('freeGiftAmount', e.target.value)}
+                    onChange={val => handleMilkChange('freeGiftAmount', val)}
                     placeholder="0.00"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    className="w-full"
                   />
                 </div>
               </div>
@@ -735,14 +772,13 @@ export const DailyEntryScreen: React.FC = () => {
           </div>
 
           <div className="space-y-2.5">
-            {CREDIT_HEADS.map(head => {
+            {fixedCreditHeads.map(head => {
               const currentVal = headAmounts[head.code]?.amount || 0;
               const currentDesc = headAmounts[head.code]?.description || '';
               const isAutoC01 = head.code === 'C01';
-              const isOthers = head.requiresDescription;
 
-              // If filter applied and value is 0, hide (except C01 and C17)
-              if (!showAllCreditHeads && currentVal === 0 && !isAutoC01 && !isOthers) {
+              // If filter applied and value is 0, hide (except C01)
+              if (!showAllCreditHeads && currentVal === 0 && !isAutoC01) {
                 return null;
               }
 
@@ -771,49 +807,119 @@ export const DailyEntryScreen: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2 self-end sm:self-center">
-                      <div className="relative">
-                        <span className="absolute left-2.5 top-2 text-slate-400 text-xs font-bold">₹</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={isLocked}
-                          value={currentVal || ''}
-                          onChange={e => handleHeadAmountChange(head.code, e.target.value)}
-                          placeholder="0.00"
-                          className="w-32 sm:w-36 pl-6 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-sm text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                        />
-                      </div>
+                      <FormulaInput
+                        value={currentVal || ''}
+                        onChange={val => handleHeadAmountChange(head.code, val)}
+                        disabled={isLocked}
+                        placeholder="0.00"
+                        className="w-32 sm:w-36"
+                      />
                     </div>
                   </div>
 
-                  {/* Mandatory Description for C17 Others-1 or if description exists */}
-                  {(isOthers || currentDesc) && (
+                  {currentDesc && (
                     <div className="mt-2 pt-2 border-t border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          disabled={isLocked}
-                          value={currentDesc}
-                          onChange={e => handleHeadDescChange(head.code, e.target.value)}
-                          placeholder={isOthers ? `${t('headDescription')} * (${t('descriptionRequired')})` : t('headDescription')}
-                          className={`w-full px-3 py-1.5 rounded-lg text-xs border ${
-                            isOthers && currentVal > 0 && !currentDesc.trim()
-                              ? 'border-red-400 bg-red-50 focus:ring-red-400'
-                              : 'border-slate-300 bg-white focus:ring-emerald-500'
-                          } focus:outline-none`}
-                        />
-                      </div>
-                      {isOthers && currentVal > 0 && !currentDesc.trim() && (
-                        <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
-                          ⚠️ {t('descriptionRequired')}
-                        </span>
-                      )}
+                      <input
+                        type="text"
+                        disabled={isLocked}
+                        value={currentDesc}
+                        onChange={e => handleHeadDescChange(head.code, e.target.value)}
+                        placeholder={t('headDescription')}
+                        className="w-full px-3 py-1.5 rounded-lg text-xs border border-slate-300 bg-white focus:ring-emerald-500 focus:outline-none"
+                      />
                     </div>
                   )}
                 </div>
               );
             })}
+          </div>
+
+          {/* Custom Multiple Other Credit Heads Section */}
+          <div className="mt-4 pt-3 border-t-2 border-emerald-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="font-bold text-xs sm:text-sm text-emerald-900 flex items-center gap-1.5">
+                  <span>{t('otherCreditTitle')}</span>
+                  <span className="text-[10px] font-bold bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">
+                    {otherCreditKeys.length}
+                  </span>
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {language === 'ta' ? 'தேவைக்கேற்ப பல இதர வரவு தலைப்புகளை சேர்க்கலாம்' : 'Add custom other credit heads with custom title & amount'}
+                </p>
+              </div>
+
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={handleAddOtherCredit}
+                  className="flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition active:scale-95"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('addOtherCredit')}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {otherCreditKeys.map((key, index) => {
+                const currentVal = headAmounts[key]?.amount || 0;
+                const currentDesc = headAmounts[key]?.description || '';
+                const isError = currentVal > 0 && !currentDesc.trim();
+
+                return (
+                  <div
+                    key={key}
+                    className={`p-3 rounded-xl border transition ${
+                      currentVal > 0 ? 'bg-emerald-50/60 border-emerald-300' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-1">
+                        <span className="font-mono font-bold text-xs bg-emerald-100 text-emerald-800 px-2 py-1 rounded-md shrink-0">
+                          {index === 0 ? 'C17' : `C17.${index + 1}`}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={currentDesc}
+                          onChange={e => handleHeadDescChange(key, e.target.value)}
+                          placeholder={`${t('customHeadName')} * (எ.கா. பழைய சாக்கு விற்பனை)`}
+                          className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                            isError ? 'border-red-400 bg-red-50 focus:ring-red-400' : 'border-slate-300 bg-white focus:ring-emerald-500'
+                          } focus:outline-none`}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        <FormulaInput
+                          value={currentVal || ''}
+                          onChange={val => handleHeadAmountChange(key, val)}
+                          disabled={isLocked}
+                          placeholder="0.00"
+                          className="w-32 sm:w-36"
+                        />
+                        {otherCreditKeys.length > 1 && !isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOtherCredit(key)}
+                            title="Remove item"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {isError && (
+                      <span className="text-[10px] text-red-600 font-semibold block mt-1">
+                        ⚠️ {t('descriptionRequired')}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Total Credit Strip */}
@@ -852,13 +958,12 @@ export const DailyEntryScreen: React.FC = () => {
           </div>
 
           <div className="space-y-2.5">
-            {DEBIT_HEADS.map(head => {
+            {fixedDebitHeads.map(head => {
               const currentVal = headAmounts[head.code]?.amount || 0;
               const currentDesc = headAmounts[head.code]?.description || '';
-              const isOthers = head.requiresDescription;
 
-              // If filter applied and value is 0, hide (except D01 and D29)
-              if (!showAllDebitHeads && currentVal === 0 && head.code !== 'D01' && !isOthers) {
+              // If filter applied and value is 0, hide (except D01)
+              if (!showAllDebitHeads && currentVal === 0 && head.code !== 'D01') {
                 return null;
               }
 
@@ -887,49 +992,119 @@ export const DailyEntryScreen: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2 self-end sm:self-center">
-                      <div className="relative">
-                        <span className="absolute left-2.5 top-2 text-slate-400 text-xs font-bold">₹</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={isLocked}
-                          value={currentVal || ''}
-                          onChange={e => handleHeadAmountChange(head.code, e.target.value)}
-                          placeholder="0.00"
-                          className="w-32 sm:w-36 pl-6 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-sm text-right focus:ring-2 focus:ring-red-500 focus:outline-none"
-                        />
-                      </div>
+                      <FormulaInput
+                        value={currentVal || ''}
+                        onChange={val => handleHeadAmountChange(head.code, val)}
+                        disabled={isLocked}
+                        placeholder="0.00"
+                        className="w-32 sm:w-36"
+                      />
                     </div>
                   </div>
 
-                  {/* Mandatory Description for D29 Others or if description exists */}
-                  {(isOthers || currentDesc) && (
+                  {currentDesc && (
                     <div className="mt-2 pt-2 border-t border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          disabled={isLocked}
-                          value={currentDesc}
-                          onChange={e => handleHeadDescChange(head.code, e.target.value)}
-                          placeholder={isOthers ? `${t('headDescription')} * (${t('descriptionRequired')})` : t('headDescription')}
-                          className={`w-full px-3 py-1.5 rounded-lg text-xs border ${
-                            isOthers && currentVal > 0 && !currentDesc.trim()
-                              ? 'border-red-400 bg-red-50 focus:ring-red-400'
-                              : 'border-slate-300 bg-white focus:ring-red-500'
-                          } focus:outline-none`}
-                        />
-                      </div>
-                      {isOthers && currentVal > 0 && !currentDesc.trim() && (
-                        <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
-                          ⚠️ {t('descriptionRequired')}
-                        </span>
-                      )}
+                      <input
+                        type="text"
+                        disabled={isLocked}
+                        value={currentDesc}
+                        onChange={e => handleHeadDescChange(head.code, e.target.value)}
+                        placeholder={t('headDescription')}
+                        className="w-full px-3 py-1.5 rounded-lg text-xs border border-slate-300 bg-white focus:ring-red-500 focus:outline-none"
+                      />
                     </div>
                   )}
                 </div>
               );
             })}
+          </div>
+
+          {/* Custom Multiple Other Debit Heads Section */}
+          <div className="mt-4 pt-3 border-t-2 border-red-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="font-bold text-xs sm:text-sm text-red-900 flex items-center gap-1.5">
+                  <span>{t('otherDebitTitle')}</span>
+                  <span className="text-[10px] font-bold bg-red-200 text-red-800 px-2 py-0.5 rounded-full">
+                    {otherDebitKeys.length}
+                  </span>
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {language === 'ta' ? 'தேவைக்கேற்ப பல இதர செலவு தலைப்புகளை சேர்க்கலாம்' : 'Add custom other debit heads with custom title & amount'}
+                </p>
+              </div>
+
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={handleAddOtherDebit}
+                  className="flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-sm transition active:scale-95"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('addOtherDebit')}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {otherDebitKeys.map((key, index) => {
+                const currentVal = headAmounts[key]?.amount || 0;
+                const currentDesc = headAmounts[key]?.description || '';
+                const isError = currentVal > 0 && !currentDesc.trim();
+
+                return (
+                  <div
+                    key={key}
+                    className={`p-3 rounded-xl border transition ${
+                      currentVal > 0 ? 'bg-red-50/60 border-red-300' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-1">
+                        <span className="font-mono font-bold text-xs bg-red-100 text-red-800 px-2 py-1 rounded-md shrink-0">
+                          {index === 0 ? 'D29' : `D29.${index + 1}`}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={currentDesc}
+                          onChange={e => handleHeadDescChange(key, e.target.value)}
+                          placeholder={`${t('customHeadName')} * (எ.கா. கொடி நாள் நிதி / வெள்ளை அடித்தல்)`}
+                          className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                            isError ? 'border-red-400 bg-red-50 focus:ring-red-400' : 'border-slate-300 bg-white focus:ring-red-500'
+                          } focus:outline-none`}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        <FormulaInput
+                          value={currentVal || ''}
+                          onChange={val => handleHeadAmountChange(key, val)}
+                          disabled={isLocked}
+                          placeholder="0.00"
+                          className="w-32 sm:w-36"
+                        />
+                        {otherDebitKeys.length > 1 && !isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOtherDebit(key)}
+                            title="Remove item"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {isError && (
+                      <span className="text-[10px] text-red-600 font-semibold block mt-1">
+                        ⚠️ {t('descriptionRequired')}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Total Debit Strip */}

@@ -101,23 +101,43 @@ export function generateDailyDayBookPdf(
   // Credit & Debit Heads Side-by-Side or Sequential
   const headsStartY = (doc as any).lastAutoTable.finalY + 5;
 
-  const creditRows = creditHeadsList
-    .filter(h => (headAmounts[h.code]?.amount || 0) > 0)
-    .map(h => [
-      h.code,
-      lang === 'ta' ? h.nameTa : h.nameEn,
-      headAmounts[h.code]?.description || '',
-      formatCurrency(headAmounts[h.code]?.amount || 0),
-    ]);
+  const creditRows = [
+    ...creditHeadsList
+      .filter(h => h.code !== 'C17' && (headAmounts[h.code]?.amount || 0) > 0)
+      .map(h => [
+        h.code,
+        lang === 'ta' ? h.nameTa : h.nameEn,
+        headAmounts[h.code]?.description || '',
+        formatCurrency(headAmounts[h.code]?.amount || 0),
+      ]),
+    ...Object.entries(headAmounts)
+      .filter(([code, val]) => (code === 'C17' || code.startsWith('C17_')) && (val.amount || 0) > 0)
+      .map(([code, val], idx) => [
+        idx === 0 ? 'C17' : `C17.${idx + 1}`,
+        val.description || (lang === 'ta' ? 'இதர வரவு' : 'Others-1'),
+        val.description || '',
+        formatCurrency(val.amount || 0),
+      ]),
+  ];
 
-  const debitRows = debitHeadsList
-    .filter(h => (headAmounts[h.code]?.amount || 0) > 0)
-    .map(h => [
-      h.code,
-      lang === 'ta' ? h.nameTa : h.nameEn,
-      headAmounts[h.code]?.description || '',
-      formatCurrency(headAmounts[h.code]?.amount || 0),
-    ]);
+  const debitRows = [
+    ...debitHeadsList
+      .filter(h => h.code !== 'D29' && (headAmounts[h.code]?.amount || 0) > 0)
+      .map(h => [
+        h.code,
+        lang === 'ta' ? h.nameTa : h.nameEn,
+        headAmounts[h.code]?.description || '',
+        formatCurrency(headAmounts[h.code]?.amount || 0),
+      ]),
+    ...Object.entries(headAmounts)
+      .filter(([code, val]) => (code === 'D29' || code.startsWith('D29_')) && (val.amount || 0) > 0)
+      .map(([code, val], idx) => [
+        idx === 0 ? 'D29' : `D29.${idx + 1}`,
+        val.description || (lang === 'ta' ? 'இதர செலவுகள்' : 'Others'),
+        val.description || '',
+        formatCurrency(val.amount || 0),
+      ]),
+  ];
 
   doc.setFontSize(11);
   doc.setTextColor(21, 128, 61);

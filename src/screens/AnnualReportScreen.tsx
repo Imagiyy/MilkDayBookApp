@@ -31,7 +31,7 @@ export const AnnualReportScreen: React.FC = () => {
 
   const [report, setReport] = useState<AnnualReportData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveReportTab] = useState<'reconciliation' | 'milk' | 'credit' | 'debit' | 'others'>('reconciliation');
+  const [activeTab, setActiveReportTab] = useState<'reconciliation' | 'monthly' | 'milk' | 'credit' | 'debit' | 'others'>('reconciliation');
 
   useEffect(() => {
     async function loadReport() {
@@ -217,6 +217,16 @@ export const AnnualReportScreen: React.FC = () => {
           {t('reconciliationTitle')}
         </button>
         <button
+          onClick={() => setActiveReportTab('monthly')}
+          className={`px-3 py-2 rounded-xl font-bold transition whitespace-nowrap ${
+            activeTab === 'monthly'
+              ? 'bg-indigo-700 text-white shadow-sm'
+              : 'bg-white text-indigo-800 border border-indigo-200 hover:bg-indigo-50'
+          }`}
+        >
+          {language === 'ta' ? 'மாதாந்திர பதிவேடு' : 'Monthly Register'}
+        </button>
+        <button
           onClick={() => setActiveReportTab('milk')}
           className={`px-3 py-2 rounded-xl font-bold transition whitespace-nowrap ${
             activeTab === 'milk'
@@ -297,6 +307,82 @@ export const AnnualReportScreen: React.FC = () => {
               <div>{t('secretarySignature')}</div>
               <div>{t('presidentSignature')}</div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: MONTHLY REGISTER */}
+      {activeTab === 'monthly' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div>
+              <h3 className="font-bold text-base text-indigo-900 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-indigo-600" />
+                {language === 'ta' ? 'மாதாந்திர கணக்குச் சுருக்கம்' : 'Monthly Accounts Summary'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Month-by-month register from April to March with opening, milk litres, receipts, payments & closing.
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[640px]">
+              <thead>
+                <tr className="bg-indigo-50 border-b border-indigo-200 text-indigo-900 font-semibold">
+                  <th className="py-2.5 px-3">Month</th>
+                  <th className="py-2.5 px-2 text-right">Opening (₹)</th>
+                  <th className="py-2.5 px-2 text-right">Milk (L)</th>
+                  <th className="py-2.5 px-2 text-right">Credit (+)</th>
+                  <th className="py-2.5 px-2 text-right">Debit (-)</th>
+                  <th className="py-2.5 px-2 text-right">Closing (₹)</th>
+                  <th className="py-2.5 px-2 text-center">Days</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {report.monthSummaries.map(m => (
+                  <tr key={m.monthKey} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3">
+                      <span className="font-bold text-slate-800 block">
+                        {language === 'ta' ? m.monthNameTa : m.monthNameEn} {m.year}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {m.monthKey}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-700">
+                      {formatCurrency(m.openingBalance)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-semibold text-cyan-800">
+                      {formatLitres(m.totalMilkPurchaseLitres)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-700">
+                      {formatCurrency(m.totalCredit)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-red-700">
+                      {formatCurrency(m.totalDebit)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-extrabold text-slate-900">
+                      {formatCurrency(m.closingBalance)}
+                    </td>
+                    <td className="py-2.5 px-2 text-center text-[11px] text-slate-500">
+                      {m.completedDays}/{m.daysCount}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-indigo-100/70 border-t-2 border-indigo-300 font-bold text-indigo-950">
+                  <td className="py-3 px-3">Annual Total:</td>
+                  <td className="py-3 px-2 text-right font-mono">{formatCurrency(report.openingBalanceOnApril1)}</td>
+                  <td className="py-3 px-2 text-right font-mono">{formatLitres(report.totalMilkPurchaseLitres)}</td>
+                  <td className="py-3 px-2 text-right font-mono">{formatCurrency(report.annualTotalCredit)}</td>
+                  <td className="py-3 px-2 text-right font-mono">{formatCurrency(report.annualTotalDebit)}</td>
+                  <td className="py-3 px-2 text-right font-mono">{formatCurrency(report.closingBalanceOnMarch31)}</td>
+                  <td className="py-3 px-2 text-center">{report.completedDays}/{report.totalDays}</td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
         </div>
       )}

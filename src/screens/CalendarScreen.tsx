@@ -28,6 +28,7 @@ export const CalendarScreen: React.FC = () => {
   const [days, setDays] = useState<DayEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -73,6 +74,12 @@ export const CalendarScreen: React.FC = () => {
       if (filterStatus === 'needs_review' && d.status !== 'needs_review') return false;
       if (filterStatus === 'draft' && d.status !== 'draft') return false;
 
+      // Month filter
+      if (selectedMonth !== 'all') {
+        const m = d.date.split('-')[1];
+        if (m !== selectedMonth) return false;
+      }
+
       // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -84,7 +91,7 @@ export const CalendarScreen: React.FC = () => {
       }
       return true;
     });
-  }, [days, filterStatus, searchQuery, language]);
+  }, [days, filterStatus, selectedMonth, searchQuery, language]);
 
   const handleSelectDay = (date: string) => {
     setSelectedDate(date);
@@ -219,6 +226,37 @@ export const CalendarScreen: React.FC = () => {
               Clear
             </button>
           )}
+        </div>
+
+        {/* Month Selector Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2 scrollbar-none text-xs border-b border-slate-100">
+          {[
+            { key: 'all', labelEn: 'All Months', labelTa: 'அனைத்தும்' },
+            { key: '04', labelEn: 'Apr', labelTa: 'ஏப்' },
+            { key: '05', labelEn: 'May', labelTa: 'மே' },
+            { key: '06', labelEn: 'Jun', labelTa: 'ஜூன்' },
+            { key: '07', labelEn: 'Jul', labelTa: 'ஜூலை' },
+            { key: '08', labelEn: 'Aug', labelTa: 'ஆக' },
+            { key: '09', labelEn: 'Sep', labelTa: 'செப்' },
+            { key: '10', labelEn: 'Oct', labelTa: 'அக்' },
+            { key: '11', labelEn: 'Nov', labelTa: 'நவ' },
+            { key: '12', labelEn: 'Dec', labelTa: 'டிச' },
+            { key: '01', labelEn: 'Jan', labelTa: 'ஜன' },
+            { key: '02', labelEn: 'Feb', labelTa: 'பிப்' },
+            { key: '03', labelEn: 'Mar', labelTa: 'மார்' },
+          ].map(m => (
+            <button
+              key={m.key}
+              onClick={() => setSelectedMonth(m.key)}
+              className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap transition text-[11px] ${
+                selectedMonth === m.key
+                  ? 'bg-slate-800 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {language === 'ta' ? m.labelTa : m.labelEn}
+            </button>
+          ))}
         </div>
 
         {/* Filter Chips */}

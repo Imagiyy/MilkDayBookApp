@@ -1,5 +1,5 @@
-// Offline Cache Service Worker for Milk Day Book
-const CACHE_NAME = 'milkdaybook-v1';
+// Offline Cache Service Worker for Milk Day Book (Web PWA only)
+const CACHE_NAME = 'milkdaybook-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -31,26 +31,26 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Network-first for dynamic assets, cache fallback for offline
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request).then((response) => {
-        if (!response || response.status !== 200 || response.type !== 'basic') {
-          return response;
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const responseToCache = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseToCache);
+          });
         }
-        const responseToCache = response.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(event.request, responseToCache);
+        return networkResponse;
+      })
+      .catch(() => {
+        return caches.match(event.request).then((cachedResponse) => {
+          return cachedResponse || caches.match('/index.html');
         });
-        return response;
-      }).catch(() => {
-        return caches.match('/index.html');
-      });
-    })
+      })
   );
 });
 

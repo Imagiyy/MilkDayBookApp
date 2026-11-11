@@ -11,6 +11,7 @@ export const FinancialYearScreen: React.FC = () => {
   const {
     t,
     language,
+    currentSociety,
     financialYears,
     currentFinancialYear,
     setCurrentFinancialYear,
@@ -22,7 +23,7 @@ export const FinancialYearScreen: React.FC = () => {
 
   const [isCreating, setIsCreating] = useState(false);
   const [startYearInput, setStartYearInput] = useState<number>(new Date().getFullYear());
-  const [openingBalanceInput, setOpeningBalanceInput] = useState<string>('0');
+  const [openingBalanceInput, setOpeningBalanceInput] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
   // Modal states
@@ -34,7 +35,7 @@ export const FinancialYearScreen: React.FC = () => {
     setSubmitting(true);
     try {
       const balance = parseFloat(openingBalanceInput) || 0;
-      const newFY = await createFinancialYear(startYearInput, balance);
+      const newFY = await createFinancialYear(startYearInput, balance, currentSociety?.id);
       await refreshFinancialYears();
       setCurrentFinancialYear(newFY);
       setSelectedDate(newFY.startDate);
@@ -150,11 +151,11 @@ export const FinancialYearScreen: React.FC = () => {
                   type="number"
                   step="0.01"
                   min="0"
+                  inputMode="decimal"
                   value={openingBalanceInput}
                   onChange={e => setOpeningBalanceInput(e.target.value)}
                   placeholder="0.00"
                   className="w-full pl-8 pr-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  required
                 />
               </div>
               <span className="text-[11px] text-slate-500 mt-1 block">

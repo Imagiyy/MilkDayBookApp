@@ -2,14 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SocietySettings } from '../types';
 import { Settings, Save, Shield, Building2, UserCheck, Phone } from 'lucide-react';
+import { SocietyModal } from '../components/SocietyModal';
 
 export const SocietySettingsScreen: React.FC = () => {
   const {
     t,
+    language,
+    currentSociety,
     societySettings,
     updateSocietySettings,
   } = useApp();
 
+  const [isSocietyModalOpen, setIsSocietyModalOpen] = useState(false);
   const [formData, setFormData] = useState<SocietySettings>({
     societyNameTa: '',
     societyNameEn: '',
@@ -63,6 +67,33 @@ export const SocietySettingsScreen: React.FC = () => {
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Active Society Card & Switcher */}
+        <div className="bg-emerald-50/80 rounded-2xl border border-emerald-300 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">
+              {t('currentSociety')}
+            </span>
+            <h3 className="font-bold text-base text-emerald-950 mt-0.5">
+              {language === 'ta'
+                ? (currentSociety?.societyNameTa || currentSociety?.societyNameEn)
+                : (currentSociety?.societyNameEn || currentSociety?.societyNameTa)}
+            </h3>
+            {currentSociety?.registrationNumber && (
+              <span className="text-xs text-emerald-700 block mt-0.5 font-mono">
+                Reg: {currentSociety.registrationNumber}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsSocietyModalOpen(true)}
+            className="flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition shrink-0"
+          >
+            <Building2 className="w-4 h-4" />
+            <span>{t('switchSociety')} / {t('addSociety')}</span>
+          </button>
         </div>
 
         {/* Society Details Card */}
@@ -249,6 +280,11 @@ export const SocietySettingsScreen: React.FC = () => {
           </button>
         </div>
       </form>
+
+      <SocietyModal
+        isOpen={isSocietyModalOpen}
+        onClose={() => setIsSocietyModalOpen(false)}
+      />
     </div>
   );
 };

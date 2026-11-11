@@ -3,15 +3,39 @@ import { useApp } from '../context/AppContext';
 import { Edit3, CalendarDays, BarChart3, FolderGit2, Database, Settings } from 'lucide-react';
 
 export const BottomNav: React.FC = () => {
-  const { activeTab, setActiveTab, t } = useApp();
+  const { activeTab, setActiveTab, language } = useApp();
 
   const navItems = [
-    { id: 'daily', label: t('navDaily'), icon: Edit3 },
-    { id: 'calendar', label: t('navCalendar'), icon: CalendarDays },
-    { id: 'annual', label: t('navAnnual'), icon: BarChart3 },
-    { id: 'years', label: t('navYears'), icon: FolderGit2 },
-    { id: 'backup', label: t('navBackup'), icon: Database },
-    { id: 'settings', label: t('navSettings'), icon: Settings },
+    { 
+      id: 'daily', 
+      label: language === 'ta' ? 'தினசரி' : 'Daily', 
+      icon: Edit3 
+    },
+    { 
+      id: 'calendar', 
+      label: language === 'ta' ? 'நாட்காட்டி' : 'Calendar', 
+      icon: CalendarDays 
+    },
+    { 
+      id: 'annual', 
+      label: language === 'ta' ? 'அறிக்கை' : 'Annual', 
+      icon: BarChart3 
+    },
+    { 
+      id: 'years', 
+      label: language === 'ta' ? 'ஆண்டுகள்' : 'Years', 
+      icon: FolderGit2 
+    },
+    { 
+      id: 'backup', 
+      label: language === 'ta' ? 'காப்பு' : 'Backup', 
+      icon: Database 
+    },
+    { 
+      id: 'settings', 
+      label: language === 'ta' ? 'அமைப்புகள்' : 'Settings', 
+      icon: Settings 
+    },
   ] as const;
 
   return (
@@ -24,7 +48,7 @@ export const BottomNav: React.FC = () => {
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center py-2 px-1 flex-1 transition-all duration-150 active:scale-95 ${
+              className={`flex flex-col items-center justify-center py-1.5 px-0.5 flex-1 transition-all duration-150 active:scale-95 ${
                 isActive
                   ? 'text-emerald-700 font-bold'
                   : 'text-slate-500 hover:text-slate-800 font-medium'
@@ -37,7 +61,7 @@ export const BottomNav: React.FC = () => {
               >
                 <Icon className="w-5 h-5" />
               </div>
-              <span className="text-[10px] sm:text-xs mt-0.5 tracking-tight text-center truncate max-w-[64px]">
+              <span className="text-[10px] mt-0.5 tracking-tight text-center truncate w-full">
                 {item.label}
               </span>
             </button>
@@ -47,4 +71,3 @@ export const BottomNav: React.FC = () => {
     </nav>
   );
 };
-

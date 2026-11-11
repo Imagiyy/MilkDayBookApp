@@ -18,32 +18,115 @@ export class MilkDayBookDatabase extends Dexie {
       dayHeadAmounts: '++id, dayEntryId, financialYearId, date, headCode, [financialYearId+date]',
       societySettings: '++id',
     });
+
+    this.version(2).stores({
+      financialYears: '++id, societyId, startYear, startDate, status, [societyId+startYear]',
+      dayEntries: '++id, societyId, financialYearId, date, dayNumber, status, [financialYearId+date]',
+      dayHeadAmounts: '++id, societyId, dayEntryId, financialYearId, date, headCode, [financialYearId+date]',
+      societySettings: '++id, societyNameTa, societyNameEn',
+    }).upgrade(async tx => {
+      const firstSoc = await tx.table('societySettings').toCollection().first();
+      const defaultSocId = firstSoc?.id || 1;
+      await tx.table('financialYears').toCollection().modify((fy: any) => {
+        if (!fy.societyId) fy.societyId = defaultSocId;
+      });
+      await tx.table('dayEntries').toCollection().modify((de: any) => {
+        if (!de.societyId) de.societyId = defaultSocId;
+      });
+      await tx.table('dayHeadAmounts').toCollection().modify((dha: any) => {
+        if (!dha.societyId) dha.societyId = defaultSocId;
+      });
+    });
   }
 }
 
 export const db = new MilkDayBookDatabase();
 
 /**
+ * Get all registered societies
+ */
+export async function getAllSocieties(): Promise<SocietySettings[]> {
+  const list = await db.societySettings.toArray();
+  if (list.length === 0) {
+    const defaultSoc = await getOrCreateSocietySettings();
+    return [defaultSoc];
+  }
+  return list;
+}
+
+/**
  * Initialize default society settings if not present
  */
-export async function getOrCreateSocietySettings(): Promise<SocietySettings> {
+export async function getOrCreateSocietySettings(societyId?: number): Promise<SocietySettings> {
+  if (societyId) {
+    const found = await db.societySettings.get(societyId);
+    if (found) return found;
+  }
   const existing = await db.societySettings.toCollection().first();
   if (existing) {
     return existing;
   }
+  const now = new Date().toISOString();
   const defaultSettings: SocietySettings = {
     societyNameTa: 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்',
     societyNameEn: 'Milk Producers Cooperative Society',
-    registrationNumber: 'MPCS / TN / 2026',
-    addressTa: 'தமிழ்நாடு, இந்தியா',
-    addressEn: 'Tamil Nadu, India',
-    secretaryName: 'திரு. செயலாளர்',
-    presidentName: 'திரு. தலைவர்',
-    contactNumber: '+91 98765 43210',
+    registrationNumber: '',
+    addressTa: '',
+    addressEn: '',
+    secretaryName: '',
+    presidentName: '',
+    contactNumber: '',
     usePin: false,
+    createdAt: now,
+    updatedAt: now,
   };
   const id = await db.societySettings.add(defaultSettings);
   return { ...defaultSettings, id };
+}
+
+/**
+ * Create a new society
+ */
+export async function createSociety(data: Partial<SocietySettings>): Promise<SocietySettings> {
+  const now = new Date().toISOString();
+  const newSoc: SocietySettings = {
+    societyNameTa: data.societyNameTa?.trim() || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்',
+    societyNameEn: data.societyNameEn?.trim() || 'Milk Producers Co-op Society',
+    registrationNumber: data.registrationNumber?.trim() || '',
+    addressTa: data.addressTa?.trim() || '',
+    addressEn: data.addressEn?.trim() || '',
+    secretaryName: data.secretaryName?.trim() || '',
+    presidentName: data.presidentName?.trim() || '',
+    contactNumber: data.contactNumber?.trim() || '',
+    usePin: !!data.usePin,
+    appPin: data.appPin || '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const id = await db.societySettings.add(newSoc);
+  return { ...newSoc, id };
+}
+
+/**
+ * Delete a society and all its associated financial data
+ */
+export async function deleteSociety(societyId: number): Promise<void> {
+  const all = await db.societySettings.toArray();
+  if (all.length <= 1) {
+    throw new Error('Cannot delete the only remaining society.');
+  }
+
+  const fys = await db.financialYears.where('societyId').equals(societyId).toArray();
+  const fyIds = fys.map(f => f.id!).filter(Boolean);
+
+  await db.transaction('rw', [db.societySettings, db.financialYears, db.dayEntries, db.dayHeadAmounts], async () => {
+    for (const fyId of fyIds) {
+      await db.dayHeadAmounts.where('financialYearId').equals(fyId).delete();
+      await db.dayEntries.where('financialYearId').equals(fyId).delete();
+      await db.financialYears.delete(fyId);
+    }
+    await db.societySettings.delete(societyId);
+  });
 }
 
 /**
@@ -51,11 +134,23 @@ export async function getOrCreateSocietySettings(): Promise<SocietySettings> {
  */
 export async function createFinancialYear(
   startYear: number,
-  openingBalance: number
+  openingBalance: number,
+  societyId?: number
 ): Promise<FinancialYear> {
-  const existingYear = await db.financialYears.where('startYear').equals(startYear).first();
+  let targetSocietyId = societyId;
+  if (!targetSocietyId) {
+    const defaultSoc = await getOrCreateSocietySettings();
+    targetSocietyId = defaultSoc.id!;
+  }
+
+  const existingYear = await db.financialYears
+    .where('societyId')
+    .equals(targetSocietyId)
+    .and(fy => fy.startYear === startYear)
+    .first();
+
   if (existingYear) {
-    throw new Error(`Financial Year for ${startYear}-${startYear + 1} already exists.`);
+    throw new Error(`Financial Year for ${startYear}-${startYear + 1} already exists for this society.`);
   }
 
   const startDate = `${startYear}-04-01`;
@@ -64,6 +159,7 @@ export async function createFinancialYear(
   const now = new Date().toISOString();
 
   const newFY: FinancialYear = {
+    societyId: targetSocietyId,
     name: `${startYear}-${startYear + 1}`,
     startYear,
     startDate,
@@ -80,6 +176,7 @@ export async function createFinancialYear(
     const dates = generateDatesForFinancialYear(startYear);
 
     const initialEntries: DayEntry[] = dates.map((date, index) => ({
+      societyId: targetSocietyId,
       financialYearId: fyId,
       date,
       dayNumber: index + 1,
@@ -115,11 +212,16 @@ export async function saveDayEntryWithHeads(
   headAmounts: Record<string, { amount: number; description?: string }>
 ): Promise<{ success: boolean; closingBalance: number; recalculatedCount: number }> {
   // Validate Others heads: description required if amount > 0
-  if ((headAmounts['C17']?.amount || 0) > 0 && !headAmounts['C17']?.description?.trim()) {
-    throw new Error('Credit Others-1 (C17) requires a description when amount is entered.');
-  }
-  if ((headAmounts['D29']?.amount || 0) > 0 && !headAmounts['D29']?.description?.trim()) {
-    throw new Error('Debit Others (D29) requires a description when amount is entered.');
+  for (const [code, data] of Object.entries(headAmounts)) {
+    if ((code.startsWith('C17') || code.startsWith('D29')) && (data.amount || 0) > 0 && !data.description?.trim()) {
+      if (code === 'C17') {
+        throw new Error('Credit Others-1 (C17) requires a description when amount is entered.');
+      } else if (code === 'D29') {
+        throw new Error('Debit Others (D29) requires a description when amount is entered.');
+      } else {
+        throw new Error(`${code.startsWith('C') ? 'Credit Others-1' : 'Debit Others'} (${code}) requires a description when amount is entered.`);
+      }
+    }
   }
 
   // Ensure C01 (Local Sale) is set from localSalesAmount if localSalesAmount is positive
@@ -130,21 +232,19 @@ export async function saveDayEntryWithHeads(
     };
   }
 
-  // Calculate total credit using Decimal
+  // Calculate total credit using Decimal by summing all heads starting with C
   let totalCreditDec = new Decimal(0);
-  for (const head of CREDIT_HEADS) {
-    const val = headAmounts[head.code]?.amount || 0;
-    if (val > 0) {
-      totalCreditDec = totalCreditDec.add(val);
+  for (const [code, val] of Object.entries(headAmounts)) {
+    if (code.startsWith('C') && (val.amount || 0) > 0) {
+      totalCreditDec = totalCreditDec.add(val.amount);
     }
   }
 
-  // Calculate total debit using Decimal
+  // Calculate total debit using Decimal by summing all heads starting with D
   let totalDebitDec = new Decimal(0);
-  for (const head of DEBIT_HEADS) {
-    const val = headAmounts[head.code]?.amount || 0;
-    if (val > 0) {
-      totalDebitDec = totalDebitDec.add(val);
+  for (const [code, val] of Object.entries(headAmounts)) {
+    if (code.startsWith('D') && (val.amount || 0) > 0) {
+      totalDebitDec = totalDebitDec.add(val.amount);
     }
   }
 
@@ -184,6 +284,7 @@ export async function saveDayEntryWithHeads(
     for (const [headCode, data] of Object.entries(headAmounts)) {
       if (data.amount > 0 || (data.description && data.description.trim().length > 0)) {
         headRecordsToInsert.push({
+          societyId: updatedEntry.societyId,
           dayEntryId: updatedEntry.id!,
           financialYearId: updatedEntry.financialYearId,
           date: updatedEntry.date,
@@ -373,7 +474,12 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
 
   // Calculate Head Summaries
   const creditSummaries: HeadSummary[] = CREDIT_HEADS.map(head => {
-    const headRecs = allHeadRecords.filter(r => r.headCode === head.code);
+    // For C17 (Others-1), aggregate both C17 and any custom other entries (C17_*)
+    const headRecs = allHeadRecords.filter(r => 
+      head.code === 'C17' 
+        ? (r.headCode === 'C17' || r.headCode.startsWith('C17_')) 
+        : r.headCode === head.code
+    );
     let total = new Decimal(0);
     const descriptions: { date: string; amount: number; description: string }[] = [];
 
@@ -395,7 +501,12 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
   });
 
   const debitSummaries: HeadSummary[] = DEBIT_HEADS.map(head => {
-    const headRecs = allHeadRecords.filter(r => r.headCode === head.code);
+    // For D29 (Others), aggregate both D29 and any custom other entries (D29_*)
+    const headRecs = allHeadRecords.filter(r => 
+      head.code === 'D29' 
+        ? (r.headCode === 'D29' || r.headCode.startsWith('D29_')) 
+        : r.headCode === head.code
+    );
     let total = new Decimal(0);
     const descriptions: { date: string; amount: number; description: string }[] = [];
 
