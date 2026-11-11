@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-ssr
+*.local
+.vitest-cache
+.vite
+tsconfig.tsbuildinfo
