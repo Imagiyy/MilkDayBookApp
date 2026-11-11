@@ -171,20 +171,25 @@ export const DailyEntryScreen: React.FC = () => {
   // Fixed heads (excluding C17 and D29 which are handled in the dynamic multiple others sections)
   const fixedCreditHeads = useMemo(() => CREDIT_HEADS.filter(h => h.code !== 'C17'), []);
   const otherCreditKeys = useMemo(() => {
-    const keys = Object.keys(headAmounts).filter(k => k === 'C17' || k.startsWith('C17_'));
-    return keys.length > 0 ? keys : ['C17'];
+    const extraKeys = Object.keys(headAmounts)
+      .filter(k => k.startsWith('C17_'))
+      .sort();
+    return ['C17', ...extraKeys];
   }, [headAmounts]);
 
   const fixedDebitHeads = useMemo(() => DEBIT_HEADS.filter(h => h.code !== 'D29'), []);
   const otherDebitKeys = useMemo(() => {
-    const keys = Object.keys(headAmounts).filter(k => k === 'D29' || k.startsWith('D29_'));
-    return keys.length > 0 ? keys : ['D29'];
+    const extraKeys = Object.keys(headAmounts)
+      .filter(k => k.startsWith('D29_'))
+      .sort();
+    return ['D29', ...extraKeys];
   }, [headAmounts]);
 
   const handleAddOtherCredit = () => {
     const newKey = `C17_${Date.now()}`;
     setHeadAmounts(prev => ({
       ...prev,
+      C17: prev['C17'] || { amount: 0, description: '' },
       [newKey]: { amount: 0, description: '' },
     }));
   };
@@ -192,7 +197,18 @@ export const DailyEntryScreen: React.FC = () => {
   const handleRemoveOtherCredit = (key: string) => {
     setHeadAmounts(prev => {
       const next = { ...prev };
-      delete next[key];
+      if (key === 'C17') {
+        const extraKeys = Object.keys(next).filter(k => k.startsWith('C17_')).sort();
+        if (extraKeys.length > 0) {
+          const firstExtra = extraKeys[0];
+          next['C17'] = next[firstExtra];
+          delete next[firstExtra];
+        } else {
+          next['C17'] = { amount: 0, description: '' };
+        }
+      } else {
+        delete next[key];
+      }
       return next;
     });
   };
@@ -201,6 +217,7 @@ export const DailyEntryScreen: React.FC = () => {
     const newKey = `D29_${Date.now()}`;
     setHeadAmounts(prev => ({
       ...prev,
+      D29: prev['D29'] || { amount: 0, description: '' },
       [newKey]: { amount: 0, description: '' },
     }));
   };
@@ -208,7 +225,18 @@ export const DailyEntryScreen: React.FC = () => {
   const handleRemoveOtherDebit = (key: string) => {
     setHeadAmounts(prev => {
       const next = { ...prev };
-      delete next[key];
+      if (key === 'D29') {
+        const extraKeys = Object.keys(next).filter(k => k.startsWith('D29_')).sort();
+        if (extraKeys.length > 0) {
+          const firstExtra = extraKeys[0];
+          next['D29'] = next[firstExtra];
+          delete next[firstExtra];
+        } else {
+          next['D29'] = { amount: 0, description: '' };
+        }
+      } else {
+        delete next[key];
+      }
       return next;
     });
   };
@@ -853,10 +881,11 @@ export const DailyEntryScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAddOtherCredit}
-                  className="flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition active:scale-95"
+                  title={t('addOtherCredit')}
+                  aria-label={t('addOtherCredit')}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition active:scale-90"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('addOtherCredit')}</span>
+                  <Plus className="w-5 h-5" strokeWidth={2.5} />
                 </button>
               )}
             </div>
@@ -1038,10 +1067,11 @@ export const DailyEntryScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAddOtherDebit}
-                  className="flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-sm transition active:scale-95"
+                  title={t('addOtherDebit')}
+                  aria-label={t('addOtherDebit')}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-sm transition active:scale-90"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('addOtherDebit')}</span>
+                  <Plus className="w-5 h-5" strokeWidth={2.5} />
                 </button>
               )}
             </div>
