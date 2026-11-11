@@ -374,3 +374,4 @@ export function generateAnnualReportPdf(
 
   doc.save(`AnnualReport_${report.financialYear.name}.pdf`);
 }
+

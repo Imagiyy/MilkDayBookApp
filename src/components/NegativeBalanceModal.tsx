@@ -68,3 +68,4 @@ export const NegativeBalanceModal: React.FC<NegativeBalanceModalProps> = ({
     </div>
   );
 };
+

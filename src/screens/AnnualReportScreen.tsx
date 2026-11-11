@@ -567,3 +567,4 @@ export const AnnualReportScreen: React.FC = () => {
     </div>
   );
 };
+

@@ -83,3 +83,4 @@ The compiled, optimized production files will be in the `dist/` directory.
 2. Tap the browser menu (or Share button on iPhone).
 3. Select **"Add to Home Screen"** / **"Install App"**.
 4. The Milk Day Book app icon will appear on your phone screen and launch in standalone full-screen mode completely offline!
+

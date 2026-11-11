@@ -1070,3 +1070,4 @@ export const DailyEntryScreen: React.FC = () => {
     </div>
   );
 };
+

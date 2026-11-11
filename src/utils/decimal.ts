@@ -125,3 +125,4 @@ export function round2(num: number): number {
 export function round3(num: number): number {
   return Math.round((num + Number.EPSILON) * 1000) / 1000;
 }
+

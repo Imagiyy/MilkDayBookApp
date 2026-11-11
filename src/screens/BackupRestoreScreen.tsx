@@ -12,7 +12,8 @@ import {
   AlertTriangle, 
   ShieldAlert, 
   CheckCircle2, 
-  HardDrive 
+  HardDrive,
+  Smartphone
 } from 'lucide-react';
 
 export const BackupRestoreScreen: React.FC = () => {
@@ -117,6 +118,39 @@ export const BackupRestoreScreen: React.FC = () => {
               {t('backupDescription')}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Android Mobile App (.APK) Download Card */}
+      <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white rounded-2xl p-5 shadow-lg border border-emerald-700">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur border border-white/20 text-white flex items-center justify-center shrink-0">
+              <Smartphone className="w-6 h-6 text-emerald-300" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-base sm:text-lg text-white">
+                  Android Mobile App (.APK)
+                </h3>
+                <span className="text-[10px] uppercase font-extrabold bg-emerald-500 text-white px-2 py-0.5 rounded-full">
+                  Offline APK
+                </span>
+              </div>
+              <p className="text-xs text-emerald-100 mt-1 max-w-xl leading-relaxed">
+                Download and install the standalone Android App directly onto your mobile phone or tablet. Works 100% offline without internet. (4.4 MB)
+              </p>
+            </div>
+          </div>
+
+          <a
+            href="/MilkDayBook.apk"
+            download="MilkDayBook.apk"
+            className="flex items-center justify-center gap-2 py-3 px-5 bg-white hover:bg-emerald-50 text-emerald-900 font-bold text-xs sm:text-sm rounded-xl shadow-md transition active:scale-95 shrink-0"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Download APK (ஆண்ட்ராய்டு ஆப்)</span>
+          </a>
         </div>
       </div>
 
@@ -250,3 +284,4 @@ export const BackupRestoreScreen: React.FC = () => {
     </div>
   );
 };
+

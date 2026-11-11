@@ -1,5 +1,5 @@
 import Dexie, { Table } from 'dexie';
-import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings, AnnualReportData, HeadSummary } from '../types';
+import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings, AnnualReportData, HeadSummary, MonthSummary } from '../types';
 import { CREDIT_HEADS, DEBIT_HEADS, ALL_HEADS, getHeadByCode } from './accountHeads';
 import { getDaysInFinancialYear, generateDatesForFinancialYear } from '../utils/dateUtils';
 import { Decimal, safeSum, round2 } from '../utils/decimal';
@@ -428,6 +428,72 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
   const diff = Math.abs(calculatedClosingBalance - closingBalanceOnMarch31);
   const isReconciled = diff < 0.01;
 
+  // Calculate Month Summaries (April to March)
+  const monthOrder = [
+    { key: '04', nameEn: 'April', nameTa: 'ஏப்ரல்', yearOffset: 0 },
+    { key: '05', nameEn: 'May', nameTa: 'மே', yearOffset: 0 },
+    { key: '06', nameEn: 'June', nameTa: 'ஜூன்', yearOffset: 0 },
+    { key: '07', nameEn: 'July', nameTa: 'ஜூலை', yearOffset: 0 },
+    { key: '08', nameEn: 'August', nameTa: 'ஆகஸ்ட்', yearOffset: 0 },
+    { key: '09', nameEn: 'September', nameTa: 'செப்டம்பர்', yearOffset: 0 },
+    { key: '10', nameEn: 'October', nameTa: 'அக்டோபர்', yearOffset: 0 },
+    { key: '11', nameEn: 'November', nameTa: 'நவம்பர்', yearOffset: 0 },
+    { key: '12', nameEn: 'December', nameTa: 'டிசம்பர்', yearOffset: 0 },
+    { key: '01', nameEn: 'January', nameTa: 'ஜனவரி', yearOffset: 1 },
+    { key: '02', nameEn: 'February', nameTa: 'பிப்ரவரி', yearOffset: 1 },
+    { key: '03', nameEn: 'March', nameTa: 'மார்ச்', yearOffset: 1 },
+  ];
+
+  const monthSummaries: MonthSummary[] = monthOrder.map(m => {
+    const yr = fy.startYear + m.yearOffset;
+    const prefix = `${yr}-${m.key}`;
+    const mDays = days.filter(d => d.date.startsWith(prefix));
+
+    let mMilkPurchaseLitres = 0;
+    let mMilkPurchaseAmount = new Decimal(0);
+    let mLocalSalesLitres = 0;
+    let mLocalSalesAmount = new Decimal(0);
+    let mUnionSalesLitres = 0;
+    let mUnionSalesAmount = new Decimal(0);
+    let mCredit = new Decimal(0);
+    let mDebit = new Decimal(0);
+    let completedCount = 0;
+
+    for (const d of mDays) {
+      if (d.status === 'completed') completedCount++;
+      mMilkPurchaseLitres += d.milkPurchaseLitres || 0;
+      mMilkPurchaseAmount = mMilkPurchaseAmount.add(d.milkPurchaseAmount || 0);
+      mLocalSalesLitres += d.localSalesLitres || 0;
+      mLocalSalesAmount = mLocalSalesAmount.add(d.localSalesAmount || 0);
+      mUnionSalesLitres += d.unionSalesLitres || 0;
+      mUnionSalesAmount = mUnionSalesAmount.add(d.unionSalesAmount || 0);
+      mCredit = mCredit.add(d.totalCredit || 0);
+      mDebit = mDebit.add(d.totalDebit || 0);
+    }
+
+    const firstDay = mDays[0];
+    const lastDay = mDays[mDays.length - 1];
+
+    return {
+      monthKey: prefix,
+      monthNameEn: m.nameEn,
+      monthNameTa: m.nameTa,
+      year: yr,
+      daysCount: mDays.length,
+      completedDays: completedCount,
+      openingBalance: firstDay ? firstDay.openingBalance : 0,
+      closingBalance: lastDay ? lastDay.closingBalance : 0,
+      totalMilkPurchaseLitres: mMilkPurchaseLitres,
+      totalMilkPurchaseAmount: mMilkPurchaseAmount.toNumber(),
+      totalLocalSalesLitres: mLocalSalesLitres,
+      totalLocalSalesAmount: mLocalSalesAmount.toNumber(),
+      totalUnionSalesLitres: mUnionSalesLitres,
+      totalUnionSalesAmount: mUnionSalesAmount.toNumber(),
+      totalCredit: mCredit.toNumber(),
+      totalDebit: mDebit.toNumber(),
+    };
+  });
+
   return {
     financialYear: fy,
     totalDays: days.length,
@@ -452,5 +518,7 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
     totalFreeGiftAmount: totalFreeGiftAmount.toNumber(),
     creditSummaries,
     debitSummaries,
+    monthSummaries,
   };
 }
+

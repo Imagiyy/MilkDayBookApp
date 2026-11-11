@@ -254,3 +254,4 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(copied?.headAmounts['C02']?.amount).toBe(1500);
   });
 });
+

@@ -426,3 +426,4 @@ export const ALL_HEADS = [...CREDIT_HEADS, ...DEBIT_HEADS];
 export function getHeadByCode(code: string): AccountHead | undefined {
   return ALL_HEADS.find(h => h.code === code);
 }
+

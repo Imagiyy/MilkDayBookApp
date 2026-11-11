@@ -81,6 +81,26 @@ export interface SocietySettings {
   contactNumber: string;
   appPin?: string;
   usePin: boolean;
+  customHeadNames?: Record<string, { nameEn?: string; nameTa?: string }>;
+}
+
+export interface MonthSummary {
+  monthKey: string; // e.g. "2026-04"
+  monthNameEn: string;
+  monthNameTa: string;
+  year: number;
+  daysCount: number;
+  completedDays: number;
+  openingBalance: number;
+  closingBalance: number;
+  totalMilkPurchaseLitres: number;
+  totalMilkPurchaseAmount: number;
+  totalLocalSalesLitres: number;
+  totalLocalSalesAmount: number;
+  totalUnionSalesLitres: number;
+  totalUnionSalesAmount: number;
+  totalCredit: number;
+  totalDebit: number;
 }
 
 export interface HeadSummary {
@@ -120,4 +140,6 @@ export interface AnnualReportData {
   // Head summaries
   creditSummaries: HeadSummary[];
   debitSummaries: HeadSummary[];
+  monthSummaries: MonthSummary[];
 }
+

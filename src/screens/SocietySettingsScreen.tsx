@@ -252,3 +252,4 @@ export const SocietySettingsScreen: React.FC = () => {
     </div>
   );
 };
+
