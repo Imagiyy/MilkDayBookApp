@@ -1,0 +1,1072 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useApp } from '../context/AppContext';
+import { 
+  db, 
+  saveDayEntryWithHeads, 
+  getHeadAmountsForDate, 
+  copyPreviousDayData 
+} from '../data/db';
+import { CREDIT_HEADS, DEBIT_HEADS } from '../data/accountHeads';
+import { DayEntry, EntryStatus } from '../types';
+import { formatCurrency, formatLitres, Decimal, safeSum, round2 } from '../utils/decimal';
+import { formatDateDisplay } from '../utils/dateUtils';
+import { generateDailyDayBookPdf } from '../utils/pdfGenerator';
+import { NegativeBalanceModal } from '../components/NegativeBalanceModal';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { 
+  Save, 
+  Copy, 
+  Printer, 
+  ChevronLeft, 
+  ChevronRight, 
+  Calendar, 
+  AlertTriangle, 
+  CheckCircle2, 
+  Info,
+  DollarSign,
+  Droplet,
+  Layers,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Eye,
+  EyeOff
+} from 'lucide-react';
+
+export const DailyEntryScreen: React.FC = () => {
+  const {
+    t,
+    language,
+    currentFinancialYear,
+    selectedDate,
+    setSelectedDate,
+    showNotification,
+    societySettings,
+    setActiveTab,
+  } = useApp();
+
+  const [loading, setLoading] = useState(true);
+  const [dayEntry, setDayEntry] = useState<DayEntry | null>(null);
+  const [allDaysInYear, setAllDaysInYear] = useState<DayEntry[]>([]);
+  const [headAmounts, setHeadAmounts] = useState<Record<string, { amount: number; description?: string }>>({});
+  
+  // Section UI toggles
+  const [showAllCreditHeads, setShowAllCreditHeads] = useState(false);
+  const [showAllDebitHeads, setShowAllDebitHeads] = useState(false);
+  const [activeSection, setActiveSection] = useState<'milk' | 'credit' | 'debit' | 'summary'>('milk');
+
+  // Modals
+  const [isNegativeModalOpen, setIsNegativeModalOpen] = useState(false);
+  const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
+  const [savingStatus, setSavingStatus] = useState<EntryStatus>('completed');
+  const [saving, setSaving] = useState(false);
+
+  // Check if current date is 1 April
+  const isAprilFirst = useMemo(() => {
+    return dayEntry?.date.endsWith('-04-01');
+  }, [dayEntry?.date]);
+
+  // Load current day entry and heads
+  useEffect(() => {
+    async function loadDay() {
+      if (!currentFinancialYear?.id) return;
+      setLoading(true);
+      try {
+        const days = await db.dayEntries
+          .where('financialYearId')
+          .equals(currentFinancialYear.id)
+          .sortBy('date');
+        setAllDaysInYear(days);
+
+        const targetDate = selectedDate || currentFinancialYear.startDate;
+        let entry = days.find(d => d.date === targetDate);
+        if (!entry && days.length > 0) {
+          entry = days[0];
+          setSelectedDate(entry.date);
+        }
+
+        if (entry) {
+          setDayEntry(entry);
+          const heads = await getHeadAmountsForDate(currentFinancialYear.id, entry.date);
+          
+          // If C01 is empty and localSalesAmount is present, auto-fill C01
+          if (entry.localSalesAmount > 0 && (!heads['C01'] || heads['C01'].amount === 0)) {
+            heads['C01'] = { amount: entry.localSalesAmount, description: '' };
+          }
+          setHeadAmounts(heads);
+        }
+      } catch (err) {
+        console.error('Error loading daily entry:', err);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadDay();
+  }, [currentFinancialYear, selectedDate]);
+
+  // Day navigation
+  const currentIndex = useMemo(() => {
+    return allDaysInYear.findIndex(d => d.date === selectedDate);
+  }, [allDaysInYear, selectedDate]);
+
+  const hasPrevDay = currentIndex > 0;
+  const hasNextDay = currentIndex >= 0 && currentIndex < allDaysInYear.length - 1;
+
+  const navigateDay = (offset: number) => {
+    const nextIdx = currentIndex + offset;
+    if (nextIdx >= 0 && nextIdx < allDaysInYear.length) {
+      setSelectedDate(allDaysInYear[nextIdx].date);
+    }
+  };
+
+  // Update a milk field
+  const handleMilkChange = (field: keyof DayEntry, value: any) => {
+    if (!dayEntry) return;
+    const num = typeof value === 'number' ? value : parseFloat(value) || 0;
+    
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const updated = { ...prev, [field]: num };
+
+      // Auto-flow Milk Local Sales Amount to Credit Head C01
+      if (field === 'localSalesAmount') {
+        setHeadAmounts(h => ({
+          ...h,
+          C01: {
+            amount: num,
+            description: h['C01']?.description || '',
+          },
+        }));
+      }
+
+      return updated;
+    });
+  };
+
+  // Update a head amount
+  const handleHeadAmountChange = (code: string, amountVal: string) => {
+    const val = parseFloat(amountVal) || 0;
+    setHeadAmounts(prev => ({
+      ...prev,
+      [code]: {
+        amount: val,
+        description: prev[code]?.description || '',
+      },
+    }));
+  };
+
+  // Update a head description
+  const handleHeadDescChange = (code: string, desc: string) => {
+    setHeadAmounts(prev => ({
+      ...prev,
+      [code]: {
+        amount: prev[code]?.amount || 0,
+        description: desc,
+      },
+    }));
+  };
+
+  // Compute live totals
+  const liveTotals = useMemo(() => {
+    if (!dayEntry) return { totalCredit: 0, totalDebit: 0, closingBalance: 0, isNegative: false };
+
+    let creditSum = new Decimal(0);
+    for (const head of CREDIT_HEADS) {
+      const amt = headAmounts[head.code]?.amount || 0;
+      if (amt > 0) creditSum = creditSum.add(amt);
+    }
+
+    let debitSum = new Decimal(0);
+    for (const head of DEBIT_HEADS) {
+      const amt = headAmounts[head.code]?.amount || 0;
+      if (amt > 0) debitSum = debitSum.add(amt);
+    }
+
+    const opening = new Decimal(dayEntry.openingBalance || 0);
+    const closing = opening.add(creditSum).sub(debitSum);
+
+    return {
+      totalCredit: creditSum.toNumber(),
+      totalDebit: debitSum.toNumber(),
+      closingBalance: closing.toNumber(),
+      isNegative: closing.isNegative(),
+    };
+  }, [dayEntry, headAmounts]);
+
+  // Execute Save
+  const executeSave = async (status: EntryStatus) => {
+    if (!dayEntry || !currentFinancialYear) return;
+
+    // Validation 1: Description for C17 Others-1
+    const c17 = headAmounts['C17'];
+    if ((c17?.amount || 0) > 0 && !c17?.description?.trim()) {
+      showNotification('Credit Others-1 (C17): ' + t('descriptionRequired'), 'error');
+      setActiveSection('credit');
+      return;
+    }
+
+    // Validation 2: Description for D29 Others
+    const d29 = headAmounts['D29'];
+    if ((d29?.amount || 0) > 0 && !d29?.description?.trim()) {
+      showNotification('Debit Others (D29): ' + t('descriptionRequired'), 'error');
+      setActiveSection('debit');
+      return;
+    }
+
+    // Validation 3: Negative closing balance prompt
+    if (liveTotals.isNegative && status === 'completed') {
+      setSavingStatus(status);
+      setIsNegativeModalOpen(true);
+      return;
+    }
+
+    await performSave(status);
+  };
+
+  const performSave = async (status: EntryStatus) => {
+    if (!dayEntry || !currentFinancialYear) return;
+    setSaving(true);
+    try {
+      const entryToSave: DayEntry = {
+        ...dayEntry,
+        status,
+        totalCredit: liveTotals.totalCredit,
+        totalDebit: liveTotals.totalDebit,
+        closingBalance: liveTotals.closingBalance,
+      };
+
+      const result = await saveDayEntryWithHeads(entryToSave, headAmounts);
+      
+      // Update local state
+      setDayEntry(prev => (prev ? { ...entryToSave, closingBalance: result.closingBalance } : null));
+
+      let msg = t('savedSuccess');
+      if (result.recalculatedCount > 0) {
+        msg += ` (${result.recalculatedCount} subsequent days recalculated)`;
+      }
+      showNotification(msg, 'success');
+    } catch (err: any) {
+      showNotification(err.message || 'Error saving day entry', 'error');
+    } finally {
+      setSaving(false);
+      setIsNegativeModalOpen(false);
+    }
+  };
+
+  // Copy previous day
+  const handleCopyPreviousDay = async () => {
+    if (!currentFinancialYear || !dayEntry) return;
+    try {
+      const prevData = await copyPreviousDayData(currentFinancialYear.id!, dayEntry.date);
+      if (!prevData) {
+        showNotification('No previous day found to copy from.', 'warning');
+        return;
+      }
+
+      setDayEntry(prev => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          milkPurchaseLitres: prevData.milkPurchaseLitres,
+          milkPurchaseAmount: prevData.milkPurchaseAmount,
+          localSalesLitres: prevData.localSalesLitres,
+          localSalesAmount: prevData.localSalesAmount,
+          unionSalesLitres: prevData.unionSalesLitres,
+          unionSalesAmount: prevData.unionSalesAmount,
+          freeGiftLitres: prevData.freeGiftLitres,
+          freeGiftAmount: prevData.freeGiftAmount,
+        };
+      });
+
+      setHeadAmounts(prevData.headAmounts);
+      showNotification('Copied transactions from previous day!', 'success');
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to copy previous day', 'error');
+    } finally {
+      setIsCopyModalOpen(false);
+    }
+  };
+
+  // Generate Daily Day Book PDF
+  const handlePrintPdf = () => {
+    if (!dayEntry || !societySettings) return;
+    generateDailyDayBookPdf(
+      {
+        ...dayEntry,
+        totalCredit: liveTotals.totalCredit,
+        totalDebit: liveTotals.totalDebit,
+        closingBalance: liveTotals.closingBalance,
+      },
+      headAmounts,
+      societySettings,
+      CREDIT_HEADS,
+      DEBIT_HEADS,
+      language
+    );
+  };
+
+  if (!currentFinancialYear) {
+    return (
+      <div className="max-w-4xl mx-auto p-4 pb-24 text-center">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
+          <Calendar className="w-12 h-12 text-slate-400 mx-auto mb-2" />
+          <h3 className="font-bold text-slate-700 text-base">{t('selectYear')}</h3>
+          <p className="text-xs text-slate-500 mt-1">Please select or create a financial year first.</p>
+          <button
+            onClick={() => setActiveTab('years')}
+            className="mt-4 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold shadow-sm"
+          >
+            {t('navYears')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading || !dayEntry) {
+    return (
+      <div className="max-w-4xl mx-auto p-8 text-center text-slate-500 font-medium">
+        Loading Day Book Entry...
+      </div>
+    );
+  }
+
+  const isLocked = currentFinancialYear.status === 'locked';
+
+  return (
+    <div className="max-w-4xl mx-auto p-3 sm:p-4 pb-28">
+      {/* Date Navigation & Controls Header */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm mb-4">
+        <div className="flex items-center justify-between gap-2">
+          {/* Previous Day */}
+          <button
+            onClick={() => navigateDay(-1)}
+            disabled={!hasPrevDay}
+            className="p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:pointer-events-none transition flex items-center gap-1 text-xs font-semibold text-slate-700"
+            title={t('prevDay')}
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">{t('prevDay')}</span>
+          </button>
+
+          {/* Current Date Display */}
+          <div className="text-center min-w-0">
+            <div className="flex items-center justify-center gap-2">
+              <span className="text-xs sm:text-sm font-extrabold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                {t('dayNumber')} {dayEntry.dayNumber}
+              </span>
+              <span className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                {formatDateDisplay(dayEntry.date, language)}
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400 font-mono mt-0.5 block">
+              {dayEntry.date} • {t('financialYear')} {currentFinancialYear.name}
+            </span>
+          </div>
+
+          {/* Next Day */}
+          <button
+            onClick={() => navigateDay(1)}
+            disabled={!hasNextDay}
+            className="p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:pointer-events-none transition flex items-center gap-1 text-xs font-semibold text-slate-700"
+            title={t('nextDay')}
+          >
+            <span className="hidden sm:inline">{t('nextDay')}</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Action Tools: Copy & PDF & Status */}
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-600">Status:</span>
+            <span className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
+              dayEntry.status === 'completed'
+                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                : dayEntry.status === 'needs_review'
+                ? 'bg-amber-100 text-amber-800 border border-amber-300 animate-pulse'
+                : dayEntry.status === 'draft'
+                ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                : 'bg-slate-100 text-slate-600'
+            }`}>
+              {t(`dayStatus${dayEntry.status === 'not_started' ? 'NotStarted' : dayEntry.status === 'draft' ? 'Draft' : dayEntry.status === 'completed' ? 'Completed' : 'NeedsReview'}` as any)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!isLocked && (
+              <button
+                onClick={() => setIsCopyModalOpen(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition"
+                title={t('copyPrevDay')}
+              >
+                <Copy className="w-3.5 h-3.5 text-slate-500" />
+                <span>{t('copyPrevDay')}</span>
+              </button>
+            )}
+
+            <button
+              onClick={handlePrintPdf}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition"
+              title="Print Daily Sheet"
+            >
+              <Printer className="w-3.5 h-3.5 text-emerald-600" />
+              <span>PDF</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Opening Balance Card */}
+      <div className="bg-linear-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-4 mb-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="text-xs font-semibold text-emerald-800 uppercase tracking-wider block">
+              {isAprilFirst ? t('openingBalanceManual1Apr') : t('openingBalanceReadOnly')}
+            </span>
+            <p className="text-[11px] text-emerald-600 mt-0.5">
+              {isAprilFirst
+                ? 'Editable only on 1 April as initial cash in hand.'
+                : 'Carried forward automatically from previous day closing.'}
+            </p>
+          </div>
+
+          {isAprilFirst && !isLocked ? (
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-emerald-800 text-lg">₹</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={dayEntry.openingBalance}
+                onChange={e => handleMilkChange('openingBalance', e.target.value)}
+                className="w-36 px-3 py-1.5 rounded-xl border border-emerald-300 bg-white font-bold text-lg text-emerald-900 focus:outline-emerald-500"
+              />
+            </div>
+          ) : (
+            <span className="text-xl sm:text-2xl font-black text-emerald-900">
+              {formatCurrency(dayEntry.openingBalance)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Section Tabs (Mobile Pills) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 mb-4 scrollbar-none">
+        <button
+          onClick={() => setActiveSection('milk')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            activeSection === 'milk'
+              ? 'bg-emerald-700 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Droplet className="w-3.5 h-3.5 text-cyan-400" />
+          <span>{t('sectionMilk')}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveSection('credit')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            activeSection === 'credit'
+              ? 'bg-emerald-700 text-white shadow-sm'
+              : 'bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50'
+          }`}
+        >
+          <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-500" />
+          <span>{t('sectionCredit')}</span>
+          <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded-md font-mono text-[10px]">
+            {formatCurrency(liveTotals.totalCredit)}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveSection('debit')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            activeSection === 'debit'
+              ? 'bg-red-700 text-white shadow-sm'
+              : 'bg-white text-red-800 border border-red-200 hover:bg-red-50'
+          }`}
+        >
+          <ArrowUpRight className="w-3.5 h-3.5 text-red-500" />
+          <span>{t('sectionDebit')}</span>
+          <span className="px-1.5 py-0.2 bg-red-100 text-red-800 rounded-md font-mono text-[10px]">
+            {formatCurrency(liveTotals.totalDebit)}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveSection('summary')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            activeSection === 'summary'
+              ? 'bg-slate-800 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 text-amber-400" />
+          <span>{t('sectionSummary')}</span>
+        </button>
+      </div>
+
+      {/* SECTION 1: MILK TRANSACTIONS */}
+      {activeSection === 'milk' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+          <div className="border-b border-slate-100 pb-2">
+            <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+              <Droplet className="w-5 h-5 text-cyan-600" />
+              {t('sectionMilk')}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Record milk purchase, local sales, dairy union (Aavin) dispatches, and free gifts.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Milk Purchase */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-xs font-bold text-slate-700 block mb-2">
+                1. {t('milkPurchaseLitres')} & {t('milkPurchaseAmount')}
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.milkPurchaseLitres || ''}
+                    onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
+                    placeholder="0.0"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.milkPurchaseAmount || ''}
+                    onChange={e => handleMilkChange('milkPurchaseAmount', e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Milk Local Sales */}
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-emerald-900 block">
+                  2. {t('milkLocalSalesLitres')} & {t('milkLocalSalesAmount')}
+                </span>
+                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                  Auto flows to C01
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-emerald-800 block mb-1">Litres</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.localSalesLitres || ''}
+                    onChange={e => handleMilkChange('localSalesLitres', e.target.value)}
+                    placeholder="0.0"
+                    className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-emerald-800 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.localSalesAmount || ''}
+                    onChange={e => handleMilkChange('localSalesAmount', e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Milk Union Sales */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-xs font-bold text-slate-700 block mb-2">
+                3. {t('milkUnionSalesLitres')} & {t('milkUnionSalesAmount')}
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.unionSalesLitres || ''}
+                    onChange={e => handleMilkChange('unionSalesLitres', e.target.value)}
+                    placeholder="0.0"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.unionSalesAmount || ''}
+                    onChange={e => handleMilkChange('unionSalesAmount', e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Free Gift Milk to Staff */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-slate-700 block">
+                  4. {t('freeGiftLitres')} & {t('freeGiftAmount')}
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  (Audit / Non-cash)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 mb-2">
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.freeGiftLitres || ''}
+                    onChange={e => handleMilkChange('freeGiftLitres', e.target.value)}
+                    placeholder="0.0"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    disabled={isLocked}
+                    value={dayEntry.freeGiftAmount || ''}
+                    onChange={e => handleMilkChange('freeGiftAmount', e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                disabled={isLocked}
+                value={dayEntry.freeGiftRemarks || ''}
+                onChange={e => setDayEntry(prev => (prev ? { ...prev, freeGiftRemarks: e.target.value } : null))}
+                placeholder={t('freeGiftRemarks')}
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Milk Reconciliation Strip */}
+          {(() => {
+            const purchased = dayEntry.milkPurchaseLitres || 0;
+            const distributed = (dayEntry.localSalesLitres || 0) + (dayEntry.unionSalesLitres || 0) + (dayEntry.freeGiftLitres || 0);
+            const diff = purchased - distributed;
+            const isDeficit = diff < -0.01;
+
+            return (
+              <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                isDeficit ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-200'
+              }`}>
+                <div className="text-xs">
+                  <span className="font-bold text-slate-700">Milk Distribution Summary:</span>
+                  <span className="ml-2 font-mono">
+                    Purchased: {formatLitres(purchased)} | Distributed: {formatLitres(distributed)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-600">Balance / Loss:</span>
+                  <span className={`text-xs font-extrabold font-mono px-2 py-0.5 rounded ${
+                    isDeficit ? 'bg-red-200 text-red-900' : 'bg-emerald-100 text-emerald-900'
+                  }`}>
+                    {diff >= 0 ? `+${diff.toFixed(2)} L` : `${diff.toFixed(2)} L`}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* SECTION 2: CREDIT HEADS (C01 to C17) */}
+      {activeSection === 'credit' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div>
+              <h3 className="font-bold text-base text-emerald-800 flex items-center gap-2">
+                <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
+                {t('sectionCredit')}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Receipts and sales income added to the cash day book.
+              </p>
+            </div>
+
+            <button
+              onClick={() => setShowAllCreditHeads(!showAllCreditHeads)}
+              className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 transition self-start sm:self-auto"
+            >
+              {showAllCreditHeads ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{showAllCreditHeads ? t('hideZeroHeads') : t('showZeroHeads')}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {CREDIT_HEADS.map(head => {
+              const currentVal = headAmounts[head.code]?.amount || 0;
+              const currentDesc = headAmounts[head.code]?.description || '';
+              const isAutoC01 = head.code === 'C01';
+              const isOthers = head.requiresDescription;
+
+              // If filter applied and value is 0, hide (except C01 and C17)
+              if (!showAllCreditHeads && currentVal === 0 && !isAutoC01 && !isOthers) {
+                return null;
+              }
+
+              return (
+                <div
+                  key={head.code}
+                  className={`p-3 rounded-xl border transition ${
+                    currentVal > 0
+                      ? 'bg-emerald-50/50 border-emerald-300'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="font-mono font-bold text-xs bg-emerald-100 text-emerald-800 px-2 py-1 rounded-md shrink-0">
+                        {head.code}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-xs sm:text-sm text-slate-800 block truncate">
+                          {language === 'ta' ? head.nameTa : head.nameEn}
+                        </span>
+                        <span className="text-[11px] text-slate-400 block truncate">
+                          {language === 'ta' ? head.nameEn : head.nameTa}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      <div className="relative">
+                        <span className="absolute left-2.5 top-2 text-slate-400 text-xs font-bold">₹</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={isLocked}
+                          value={currentVal || ''}
+                          onChange={e => handleHeadAmountChange(head.code, e.target.value)}
+                          placeholder="0.00"
+                          className="w-32 sm:w-36 pl-6 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-sm text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mandatory Description for C17 Others-1 or if description exists */}
+                  {(isOthers || currentDesc) && (
+                    <div className="mt-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={currentDesc}
+                          onChange={e => handleHeadDescChange(head.code, e.target.value)}
+                          placeholder={isOthers ? `${t('headDescription')} * (${t('descriptionRequired')})` : t('headDescription')}
+                          className={`w-full px-3 py-1.5 rounded-lg text-xs border ${
+                            isOthers && currentVal > 0 && !currentDesc.trim()
+                              ? 'border-red-400 bg-red-50 focus:ring-red-400'
+                              : 'border-slate-300 bg-white focus:ring-emerald-500'
+                          } focus:outline-none`}
+                        />
+                      </div>
+                      {isOthers && currentVal > 0 && !currentDesc.trim() && (
+                        <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
+                          ⚠️ {t('descriptionRequired')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Total Credit Strip */}
+          <div className="p-3.5 rounded-xl bg-emerald-100/80 border border-emerald-300 flex items-center justify-between">
+            <span className="font-bold text-sm text-emerald-900">
+              {t('totalCredit')} (C01 - C17):
+            </span>
+            <span className="text-lg font-black text-emerald-950 font-mono">
+              {formatCurrency(liveTotals.totalCredit)}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: DEBIT HEADS (D01 to D29) */}
+      {activeSection === 'debit' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div>
+              <h3 className="font-bold text-base text-red-800 flex items-center gap-2">
+                <ArrowUpRight className="w-5 h-5 text-red-600" />
+                {t('sectionDebit')}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Payments, member disbursements, allowances, and society expenses.
+              </p>
+            </div>
+
+            <button
+              onClick={() => setShowAllDebitHeads(!showAllDebitHeads)}
+              className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 transition self-start sm:self-auto"
+            >
+              {showAllDebitHeads ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{showAllDebitHeads ? t('hideZeroHeads') : t('showZeroHeads')}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {DEBIT_HEADS.map(head => {
+              const currentVal = headAmounts[head.code]?.amount || 0;
+              const currentDesc = headAmounts[head.code]?.description || '';
+              const isOthers = head.requiresDescription;
+
+              // If filter applied and value is 0, hide (except D01 and D29)
+              if (!showAllDebitHeads && currentVal === 0 && head.code !== 'D01' && !isOthers) {
+                return null;
+              }
+
+              return (
+                <div
+                  key={head.code}
+                  className={`p-3 rounded-xl border transition ${
+                    currentVal > 0
+                      ? 'bg-red-50/40 border-red-300'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="font-mono font-bold text-xs bg-red-100 text-red-800 px-2 py-1 rounded-md shrink-0">
+                        {head.code}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-xs sm:text-sm text-slate-800 block truncate">
+                          {language === 'ta' ? head.nameTa : head.nameEn}
+                        </span>
+                        <span className="text-[11px] text-slate-400 block truncate">
+                          {language === 'ta' ? head.nameEn : head.nameTa}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      <div className="relative">
+                        <span className="absolute left-2.5 top-2 text-slate-400 text-xs font-bold">₹</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={isLocked}
+                          value={currentVal || ''}
+                          onChange={e => handleHeadAmountChange(head.code, e.target.value)}
+                          placeholder="0.00"
+                          className="w-32 sm:w-36 pl-6 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-sm text-right focus:ring-2 focus:ring-red-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mandatory Description for D29 Others or if description exists */}
+                  {(isOthers || currentDesc) && (
+                    <div className="mt-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={currentDesc}
+                          onChange={e => handleHeadDescChange(head.code, e.target.value)}
+                          placeholder={isOthers ? `${t('headDescription')} * (${t('descriptionRequired')})` : t('headDescription')}
+                          className={`w-full px-3 py-1.5 rounded-lg text-xs border ${
+                            isOthers && currentVal > 0 && !currentDesc.trim()
+                              ? 'border-red-400 bg-red-50 focus:ring-red-400'
+                              : 'border-slate-300 bg-white focus:ring-red-500'
+                          } focus:outline-none`}
+                        />
+                      </div>
+                      {isOthers && currentVal > 0 && !currentDesc.trim() && (
+                        <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
+                          ⚠️ {t('descriptionRequired')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Total Debit Strip */}
+          <div className="p-3.5 rounded-xl bg-red-100/80 border border-red-300 flex items-center justify-between">
+            <span className="font-bold text-sm text-red-900">
+              {t('totalDebit')} (D01 - D29):
+            </span>
+            <span className="text-lg font-black text-red-950 font-mono">
+              {formatCurrency(liveTotals.totalDebit)}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 4: CALCULATION SUMMARY & REMARKS */}
+      {activeSection === 'summary' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+          <div className="border-b border-slate-100 pb-2">
+            <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+              <Layers className="w-5 h-5 text-amber-500" />
+              {t('sectionSummary')}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Opening balance + Total Credit - Total Debit = Closing Cash Balance
+            </p>
+          </div>
+
+          {/* Formula Table */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-600 font-medium">1. {t('openingBalShort')}:</span>
+              <span className="font-bold text-slate-800">{formatCurrency(dayEntry.openingBalance)}</span>
+            </div>
+            <div className="flex items-center justify-between text-emerald-700">
+              <span className="font-medium">2. (+) {t('totalCredit')}:</span>
+              <span className="font-bold">+{formatCurrency(liveTotals.totalCredit)}</span>
+            </div>
+            <div className="flex items-center justify-between text-red-700">
+              <span className="font-medium">3. (-) {t('totalDebit')}:</span>
+              <span className="font-bold">-{formatCurrency(liveTotals.totalDebit)}</span>
+            </div>
+            <div className="border-t border-slate-300 pt-2 flex items-center justify-between font-black text-base">
+              <span className="text-slate-900">{t('closingBalance')}:</span>
+              <span className={liveTotals.isNegative ? 'text-red-600' : 'text-slate-900'}>
+                {formatCurrency(liveTotals.closingBalance)}
+              </span>
+            </div>
+          </div>
+
+          {/* Daily Remarks */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {t('dailyRemarks')}
+            </label>
+            <textarea
+              rows={3}
+              disabled={isLocked}
+              value={dayEntry.remarks || ''}
+              onChange={e => setDayEntry(prev => (prev ? { ...prev, remarks: e.target.value } : null))}
+              placeholder="e.g. Special festival collection, bank deposit made, audit inspection..."
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
+            ℹ️ {t('recalculationNotice')}
+          </div>
+        </div>
+      )}
+
+      {/* STICKY BOTTOM SAVE & BALANCE BAR */}
+      <div className="fixed bottom-14 left-0 right-0 z-20 bg-white/95 backdrop-blur border-t border-slate-200 shadow-xl px-3 py-2 sm:px-4">
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+          {/* Live Closing Balance Indicator */}
+          <div className="min-w-0">
+            <span className="text-[10px] sm:text-xs text-slate-500 block leading-tight font-medium">
+              {t('closingBalance')}
+            </span>
+            <span
+              className={`text-base sm:text-xl font-black block leading-none font-mono truncate ${
+                liveTotals.isNegative ? 'text-red-600' : 'text-emerald-900'
+              }`}
+            >
+              {formatCurrency(liveTotals.closingBalance)}
+            </span>
+          </div>
+
+          {/* Save Action Buttons */}
+          <div className="flex items-center gap-2">
+            {!isLocked && (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => executeSave('draft')}
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                >
+                  {t('saveAsDraft')}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => executeSave('completed')}
+                  className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-md shadow-emerald-200 transition active:scale-95 disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{saving ? t('saving') : t('markAsCompleted')}</span>
+                </button>
+              </>
+            )}
+
+            {isLocked && (
+              <span className="text-xs text-amber-700 font-bold bg-amber-100 px-3 py-1.5 rounded-xl border border-amber-300">
+                FY Locked (Read-Only)
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Copy Previous Day Modal */}
+      <ConfirmModal
+        isOpen={isCopyModalOpen}
+        title={t('copyPrevDay')}
+        message={t('copyPrevDayConfirm')}
+        confirmText={t('copyPrevDay')}
+        onConfirm={handleCopyPreviousDay}
+        onCancel={() => setIsCopyModalOpen(false)}
+      />
+
+      {/* Negative Balance Modal */}
+      <NegativeBalanceModal
+        isOpen={isNegativeModalOpen}
+        closingBalance={liveTotals.closingBalance}
+        onConfirm={() => performSave(savingStatus)}
+        onCancel={() => setIsNegativeModalOpen(false)}
+      />
+    </div>
+  );
+};

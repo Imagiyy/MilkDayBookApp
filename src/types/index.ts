@@ -1,0 +1,123 @@
+export type Language = 'ta' | 'en';
+
+export type EntryStatus = 'not_started' | 'draft' | 'completed' | 'needs_review';
+
+export type YearStatus = 'open' | 'locked' | 'archived';
+
+export type HeadCategory = 'credit' | 'debit';
+
+export interface AccountHead {
+  code: string;
+  nameEn: string;
+  nameTa: string;
+  category: HeadCategory;
+  sortOrder: number;
+  active: boolean;
+  requiresDescription: boolean;
+  autoPopulatedFrom?: 'localSalesAmount';
+}
+
+export interface FinancialYear {
+  id?: number;
+  name: string; // e.g. "2026-2027"
+  startYear: number; // e.g. 2026
+  startDate: string; // "YYYY-04-01"
+  endDate: string; // "YYYY-03-31"
+  openingBalance: number; // 1 April manual opening balance
+  status: YearStatus;
+  totalDays: number; // 365 or 366
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DayHeadAmount {
+  id?: number;
+  dayEntryId?: number;
+  financialYearId: number;
+  date: string; // "YYYY-MM-DD"
+  headCode: string;
+  amount: number;
+  description?: string;
+}
+
+export interface DayEntry {
+  id?: number;
+  financialYearId: number;
+  date: string; // "YYYY-MM-DD"
+  dayNumber: number; // 1 to 365/366
+  openingBalance: number;
+  
+  // Milk Section
+  milkPurchaseLitres: number;
+  milkPurchaseAmount: number;
+  localSalesLitres: number;
+  localSalesAmount: number;
+  unionSalesLitres: number;
+  unionSalesAmount: number;
+  freeGiftLitres: number;
+  freeGiftAmount: number;
+  freeGiftRemarks?: string;
+
+  // Head Totals
+  totalCredit: number;
+  totalDebit: number;
+  closingBalance: number;
+  
+  status: EntryStatus;
+  remarks?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SocietySettings {
+  id?: number;
+  societyNameTa: string;
+  societyNameEn: string;
+  registrationNumber: string;
+  addressTa: string;
+  addressEn: string;
+  secretaryName: string;
+  presidentName: string;
+  contactNumber: string;
+  appPin?: string;
+  usePin: boolean;
+}
+
+export interface HeadSummary {
+  head: AccountHead;
+  annualTotal: number;
+  entriesCount: number;
+  descriptions?: { date: string; amount: number; description: string }[];
+}
+
+export interface AnnualReportData {
+  financialYear: FinancialYear;
+  totalDays: number;
+  completedDays: number;
+  draftDays: number;
+  notStartedDays: number;
+  needsReviewDays: number;
+  
+  // Opening & Closing
+  openingBalanceOnApril1: number;
+  closingBalanceOnMarch31: number;
+  annualTotalCredit: number;
+  annualTotalDebit: number;
+  calculatedClosingBalance: number;
+  isReconciled: boolean;
+  reconciliationDifference: number;
+
+  // Milk Summary
+  totalMilkPurchaseLitres: number;
+  totalMilkPurchaseAmount: number;
+  totalLocalSalesLitres: number;
+  totalLocalSalesAmount: number;
+  totalUnionSalesLitres: number;
+  totalUnionSalesAmount: number;
+  totalFreeGiftLitres: number;
+  totalFreeGiftAmount: number;
+  
+  // Head summaries
+  creditSummaries: HeadSummary[];
+  debitSummaries: HeadSummary[];
+}
