@@ -208,7 +208,6 @@ export function generateDailyDayBookPdf(
  */
 export function generateAnnualReportPdf(
   report: AnnualReportData,
-  society: SocietySettings,
   lang: 'ta' | 'en' = 'en'
 ) {
   const doc = new jsPDF({
@@ -218,25 +217,16 @@ export function generateAnnualReportPdf(
   });
 
   // Title
-  doc.setFontSize(16);
-  doc.setTextColor(21, 128, 61);
-  const socName = lang === 'ta' ? society.societyNameTa || society.societyNameEn : society.societyNameEn;
-  doc.text(socName, 105, 14, { align: 'center' });
-
-  doc.setFontSize(10);
-  doc.setTextColor(80, 80, 80);
-  doc.text(`Reg No: ${society.registrationNumber} | Address: ${society.addressEn}`, 105, 20, { align: 'center' });
-
   doc.setFontSize(13);
   doc.setTextColor(0, 0, 0);
   const heading = lang === 'ta'
     ? `ஆண்டு நாள் குறிப்பேடு அறிக்கை (ANNUAL DAY BOOK REPORT) : ${report.financialYear.name}`
     : `ANNUAL DAY BOOK STATEMENT : ${report.financialYear.name}`;
-  doc.text(heading, 105, 28, { align: 'center' });
+  doc.text(heading, 105, 14, { align: 'center' });
 
   // FY Summary Table
   autoTable(doc, {
-    startY: 32,
+    startY: 18,
     theme: 'grid',
     head: [[
       lang === 'ta' ? 'விவரம் (Description)' : 'Item',
@@ -383,14 +373,6 @@ export function generateAnnualReportPdf(
     styles: { fontSize: 8 },
     columnStyles: { 0: { cellWidth: 15 }, 2: { halign: 'center' }, 3: { halign: 'right' } },
   });
-
-  // Signatures on last page
-  const sigY = (doc as any).lastAutoTable.finalY + 20;
-  doc.setFontSize(9);
-  doc.setTextColor(0, 0, 0);
-  doc.text(lang === 'ta' ? 'கிளார்க் / கணக்காளர்' : 'Accountant', 20, sigY);
-  doc.text(lang === 'ta' ? 'செயலாளர்' : 'Secretary', 105, sigY, { align: 'center' });
-  doc.text(lang === 'ta' ? 'தலைவர்' : 'President', 180, sigY, { align: 'right' });
 
   doc.save(`AnnualReport_${report.financialYear.name}.pdf`);
 }

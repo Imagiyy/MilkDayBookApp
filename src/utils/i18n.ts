@@ -130,9 +130,6 @@ export const translations = {
     annualCreditSummary: 'Annual Credit Heads Summary',
     annualDebitSummary: 'Annual Debit Heads Summary',
     milkYearSummary: 'Annual Milk Transaction Summary',
-    societySummary: 'Society Details & Endorsement',
-    secretarySignature: 'Secretary Signature',
-    presidentSignature: 'President Signature',
 
     // Backup & Restore
     backupRestoreTitle: 'Backup & Restore Data',
@@ -140,12 +137,6 @@ export const translations = {
     exportBackupButton: 'Download Complete JSON Backup',
     importBackupButton: 'Restore from Backup File',
     importBackupWarning: 'Restoring will replace existing financial year data with the file content. Ensure you have saved your current work.',
-    demoDataTitle: 'Sample Demo Data',
-    demoDataDesc: 'Load a complete financial year with sample milk transactions and account head entries to test all features.',
-    loadDemoData: 'Load Sample Demo Data',
-    confirmLoadDemo: 'Load sample data for FY 2026-2027? (Any existing 2026-2027 will be updated)',
-    clearAllData: 'Clear All App Data',
-    clearAllConfirm: 'DANGER: This will delete all financial years, daily entries, and settings. Are you completely sure?',
 
     // Settings
     settingsTitle: 'Society Profile & Settings',
@@ -321,9 +312,6 @@ export const translations = {
     annualCreditSummary: 'ஆண்டு வரவு தலைப்புகள் சுருக்கம்',
     annualDebitSummary: 'ஆண்டு செலவு தலைப்புகள் சுருக்கம்',
     milkYearSummary: 'ஆண்டு பால் கொடுக்கல் வாங்கல் சுருக்கம்',
-    societySummary: 'சங்க விவரங்கள் & ஏற்புரை',
-    secretarySignature: 'செயலாளர் கையொப்பம்',
-    presidentSignature: 'தலைவர் கையொப்பம்',
 
     // Backup & Restore
     backupRestoreTitle: 'தரவு காப்பு & மீட்டெடுத்தல்',
@@ -331,12 +319,6 @@ export const translations = {
     exportBackupButton: 'முழுமையான JSON காப்புக்கோப்பு பதிவிறக்கு',
     importBackupButton: 'காப்புக்கோப்பிலிருந்து மீட்டெடு',
     importBackupWarning: 'மீட்டெடுக்கும் போது தற்போதைய தரவுகள் காப்புக்கோப்பிலுள்ள தரவுகளால் மாற்றப்படும். உறுதி செய்து கொள்ளவும்.',
-    demoDataTitle: 'மாதிரி சோதனைத் தரவு',
-    demoDataDesc: 'அனைத்து அம்சங்களையும் சோதிக்க 2026-2027 நிதியாண்டிற்கான மாதிரி பால் பதிவுகளையும் வரவு செலவுகளையும் ஏற்றலாம்.',
-    loadDemoData: 'மாதிரித் தரவை ஏற்று',
-    confirmLoadDemo: '2026-2027 நிதியாண்டிற்கான மாதிரித் தரவை ஏற்றலாமா?',
-    clearAllData: 'அனைத்து தரவுகளையும் அழிக்க',
-    clearAllConfirm: 'ஆபத்து: இது அனைத்து நிதியாண்டுகள் மற்றும் பதிவுகளையும் நிரந்தரமாக நீக்கும். நிச்சயமாக அழிக்கவா?',
 
     // Settings
     settingsTitle: 'சங்க சுயவிவரம் மற்றும் அமைப்புகள்',

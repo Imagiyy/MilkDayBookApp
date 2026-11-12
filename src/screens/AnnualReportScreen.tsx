@@ -24,7 +24,6 @@ export const AnnualReportScreen: React.FC = () => {
     t,
     language,
     currentFinancialYear,
-    societySettings,
     setActiveTab,
     showNotification,
   } = useApp();
@@ -50,8 +49,8 @@ export const AnnualReportScreen: React.FC = () => {
   }, [currentFinancialYear]);
 
   const handlePrintPdf = () => {
-    if (!report || !societySettings) return;
-    generateAnnualReportPdf(report, societySettings, language);
+    if (!report) return;
+    generateAnnualReportPdf(report, language);
   };
 
   const handleExportCsv = async () => {
@@ -295,19 +294,6 @@ export const AnnualReportScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Endorsement block */}
-          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 mt-6">
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">
-              {t('societySummary')}
-            </span>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Certified that the daily day book for {report.financialYear.name} has been reconciled in accordance with cooperative society accounting bylaws.
-            </p>
-            <div className="flex justify-between items-end pt-8 text-xs text-slate-600 font-semibold">
-              <div>{t('secretarySignature')}</div>
-              <div>{t('presidentSignature')}</div>
-            </div>
-          </div>
         </div>
       )}
 
