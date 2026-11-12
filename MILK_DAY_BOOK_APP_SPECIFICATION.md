@@ -191,7 +191,7 @@ The following debit heads must be available on every day.
 | D07 | Omission | Manual amount |
 | D08 | Daily Wage Worker | Manual amount |
 | D09 | Typing/Print | Manual amount |
-| D10 | SL | Manual amount |
+| D10 | Secretary Advance | Manual amount |
 | D11 | Stationary | Manual amount |
 | D12 | Books and Forms | Manual amount |
 | D13 | EB Bill | Manual amount |
@@ -227,7 +227,7 @@ Total Debit
     + Omission
     + Daily Wage Worker
     + Typing/Print
-    + SL
+    + Secretary Advance
     + Stationary
     + Books and Forms
     + EB Bill

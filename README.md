@@ -36,7 +36,7 @@ A standalone, offline-first mobile web application (PWA) built specifically for 
 
 6. **நிலையான கணக்கு தலைப்புகள் (Fixed Cooperative Account Heads)**
    - **17 Credit Heads (C01 to C17)**: Local Sale, Cattle Feed Sales, By Products Sales, FSS Sales, Secretary Advance, Bank-1 Debit, Mineral Mix Sales, Milk Deficit Collection, VCCB Loan, Excess, EPF Member Deduction, FBF Member Deduction, Anna Insurance, Member Advance, Staff Festival Advance, Paisa Varavu, Others-1.
-   - **29 Debit Heads (D01 to D29)**: Disbursement, DR/Cleaning Materials, Leave Salary, Bicycle Allowances, Salary, Traveling Allowances, Omission, Daily Wage Worker, Typing/Print, SL, Stationary, Books and Forms, EB Bill, Member Advance, CF Loading Charges, Pooja Expenses, Uniform, EPF Charges, Can Welding, Pongal Parisu, Deepavali, Audit Fees, Xerox, Furniture, BMC Hono, FBF Paid, EPF Paid, Bank Deposit, Others.
+   - **29 Debit Heads (D01 to D29)**: Disbursement, DR/Cleaning Materials, Leave Salary, Bicycle Allowances, Salary, Traveling Allowances, Omission, Daily Wage Worker, Typing/Print, Secretary Advance, Stationary, Books and Forms, EB Bill, Member Advance, CF Loading Charges, Pooja Expenses, Uniform, EPF Charges, Can Welding, Pongal Parisu, Deepavali, Audit Fees, Xerox, Furniture, BMC Hono, FBF Paid, EPF Paid, Bank Deposit, Others.
    - Mandatory narration/description validation for **C17 (Others-1)** and **D29 (Others)**.
 
 7. **அறிக்கைகள் & ஏற்றுமதி (Reports & Exports)**

@@ -241,8 +241,8 @@ export const DEBIT_HEADS: AccountHead[] = [
   },
   {
     code: 'D10',
-    nameEn: 'SL',
-    nameTa: 'சிறப்பு விடுப்பு படி / எஸ்.எல் (SL)',
+    nameEn: 'Secretary Advance',
+    nameTa: 'செயலாளர் முன்பணம்',
     category: 'debit',
     sortOrder: 10,
     active: true,
