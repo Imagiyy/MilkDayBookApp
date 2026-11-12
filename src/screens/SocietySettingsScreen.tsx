@@ -281,6 +281,17 @@ export const SocietySettingsScreen: React.FC = () => {
         </div>
       </form>
 
+      <footer className="mt-6 pb-2 text-center text-xs text-slate-500">
+        <a
+          href="https://github.com/Imagiyy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="transition-colors hover:text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+        >
+          Created by Imagiyy
+        </a>
+      </footer>
+
       <SocietyModal
         isOpen={isSocietyModalOpen}
         onClose={() => setIsSocietyModalOpen(false)}
