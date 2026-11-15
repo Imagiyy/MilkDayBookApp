@@ -6,3 +6,4 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   getVersion: () => ipcRenderer.invoke('app:version'),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
 });
+

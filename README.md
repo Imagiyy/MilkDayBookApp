@@ -15,14 +15,14 @@ An official, standalone, offline-first accounting suite built specifically for *
 
 Direct standalone downloads available from [GitHub Releases v1.0.0](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0):
 
-| Platform | Format | File Name | Description & Instructions |
-| :--- | :--- | :--- | :--- |
-| **Linux** | **AppImage** | `Milk.Day.Book-1.0.0.AppImage` | **Universal Linux Standalone**. No installation needed. Right-click → Allow executing file as program, or `chmod +x` & run. |
-| **Linux** | **Debian (.deb)** | `milk-day-book_1.0.0_amd64.deb` | **Ubuntu / Debian / Linux Mint**. Native installer. Double-click or `sudo dpkg -i`. |
-| **Linux** | **Tarball (.tar.gz)** | `milk-day-book-1.0.0.tar.gz` | **Portable Archive**. Extract and run `./milk-day-book`. |
-| **Windows** | **Portable (.exe)** | `Milk Day Book 1.0.0.exe` | **Standalone Portable**. Run immediately on Windows 10/11 without installation or admin rights. |
-| **Windows** | **Installer (.exe)** | `Milk Day Book Setup 1.0.0.exe` | **Standard Windows Installer**. Installs to AppData with Desktop & Start Menu shortcuts. |
-| **Android** | **APK (.apk)** | `MilkDayBook.apk` | **Android Phones & Tablets**. Standalone 33 MB APK for touchscreens and mobile field accounting. |
+| Platform | Format | File Name | Size | Direct Download & Instructions |
+| :--- | :--- | :--- | :--- | :--- |
+| **Linux** | **AppImage** | `Milk Day Book-1.0.0.AppImage` | **137 MB** | [⬇ Download AppImage](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book-1.0.0.AppImage)<br>Universal standalone executable. `chmod +x` & run. |
+| **Linux** | **Debian (.deb)** | `milk-day-book_1.0.0_amd64.deb` | **108 MB** | [⬇ Download .deb](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book_1.0.0_amd64.deb)<br>Ubuntu / Debian / Mint package. `sudo dpkg -i`. |
+| **Linux** | **Tarball (.tar.gz)** | `milk-day-book-1.0.0.tar.gz` | **131 MB** | [⬇ Download Tarball](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-1.0.0.tar.gz)<br>Extract and run `./milk-day-book`. |
+| **Windows** | **Portable (.exe)** | `Milk Day Book 1.0.0.exe` | **114 MB** | [⬇ Download Portable EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.1.0.0.exe)<br>Standalone portable. Run directly without installation. |
+| **Windows** | **Installer (.exe)** | `Milk Day Book Setup 1.0.0.exe` | **129 MB** | [⬇ Download Installer EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Setup.1.0.0.exe)<br>Standard installer with Desktop & Start Menu shortcuts. |
+| **Android** | **APK (.apk)** | `MilkDayBook.apk` | **4.4 MB** | [⬇ Download APK](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/MilkDayBook.apk)<br>Android phones & tablets (Android 8.0+). |
 
 ---
 
