@@ -1,0 +1,60 @@
+{
+  "appId": "org.coop.milkdaybook",
+  "productName": "Milk Day Book",
+  "copyright": "Copyright © 2026 Imagiyy",
+  "directories": {
+    "output": "release-desktop",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "build/icon.png",
+    "package.json"
+  ],
+  "linux": {
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": ["x64"]
+      },
+      {
+        "target": "deb",
+        "arch": ["x64"]
+      },
+      {
+        "target": "tar.gz",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "build/icon.png",
+    "category": "Office",
+    "maintainer": "Imagiyy <contact@imagiyy.dev>",
+    "syncDesktopName": true,
+    "description": "Primary Milk Producers Cooperative Society Day Book (பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம் தினசரி குறிப்பேடு)"
+  },
+  "deb": {
+    "maintainer": "Imagiyy <contact@imagiyy.dev>"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "build/icon.ico",
+    "legalTrademarks": "Milk Day Book by Imagiyy"
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}
