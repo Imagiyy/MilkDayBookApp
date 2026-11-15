@@ -17,6 +17,7 @@
     "desktop:dev": "concurrently -k \"npm run dev\" \"wait-on tcp:3000 && electron . --dev\"",
     "desktop:build:linux": "npm run build && electron-builder --linux",
     "desktop:build:win": "npm run build && electron-builder --win",
+    "desktop:build:lite": "npm run build && ~/.cache/electron-builder/nsis-3.0.4.1/nsis-3.0.4.1-1mx3n/linux/makensis build/build_lite.nsi",
     "desktop:build": "npm run build && electron-builder --linux"
   },
   "dependencies": {
