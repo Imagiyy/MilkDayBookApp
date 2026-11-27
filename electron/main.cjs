@@ -110,13 +110,13 @@ function setupMenu() {
         {
           label: 'GitHub Repository',
           click: () => {
-            shell.openExternal('https://github.com/Imagiyy/MilkDayBook-Desktop');
+            shell.openExternal('https://github.com/Imagiyy/MilkDayBook-Desktop-Android');
           },
         },
         {
           label: 'About Milk Day Book',
           click: () => {
-            shell.openExternal('https://github.com/Imagiyy/MilkDayBook-Desktop#readme');
+            shell.openExternal('https://github.com/Imagiyy/MilkDayBook-Desktop-Android#readme');
           },
         },
       ],

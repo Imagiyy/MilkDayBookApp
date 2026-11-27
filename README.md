@@ -3,12 +3,12 @@
 
 Offline-first desktop and Android accounting suite built with Electron, React, TypeScript, Dexie.js, and Capacitor for Primary Milk Producers Cooperative Societies (MPCS).
 
-[![Version](https://img.shields.io/badge/Version-v1.0.0-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0)
+[![Version](https://img.shields.io/badge/Version-v1.0.0-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.0.0)
 [![Visibility](https://img.shields.io/badge/Repo-Private%20Source-334155?style=for-the-badge)](#license--contact)
 [![Tests](https://img.shields.io/badge/Vitest-25%20Passing-0f766e?style=for-the-badge)](#quickstart)
 [![License](https://img.shields.io/badge/Copyright-Imagiyy%202026-475569?style=for-the-badge)](#license--contact)
 
-![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-hero.png)
+![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book-hero.png)
 
 ---
 
@@ -66,7 +66,7 @@ milkdaybook/
 │   ├── screens/              # DailyEntry, Calendar, AnnualReport, FinancialYears, Backup, Settings
 │   ├── tests/                # Unit tests (formulaEvaluator + daybook ledger flows)
 │   └── utils/                # Bordered A4 PDF builder, CSV/JSON export, Tamil/English i18n
-└── docs/README.desktop.md    # Public README template published to Imagiyy/MilkDayBook-Desktop
+└── docs/README.desktop.md    # Public README template published to Imagiyy/MilkDayBook-Desktop-Android
 ```
 
 ---
@@ -88,9 +88,9 @@ npm run desktop:build:lite    # Build 1.03 MiB Edge WebView2 EXE via makensis bu
 npm run build:apk             # Sync Capacitor assets & assemble debug APK into MilkDayBook.apk
 ```
 
-### Public Release Workflow (`Imagiyy/MilkDayBook-Desktop`)
-- The public repository (`Imagiyy/MilkDayBook-Desktop`) intentionally contains **only `README.md`** (sourced from [docs/README.desktop.md](docs/README.desktop.md)) pushed as an orphan single-commit tree. **Never push application source code to `desktop` / `MilkDayBook-Desktop`.**
-- Compiled installers and screenshots are uploaded directly as binary assets to the GitHub Release (`v1.0.0`).
+### Public Release Workflow (`Imagiyy/MilkDayBook-Desktop-Android`)
+- The public repository (`Imagiyy/MilkDayBook-Desktop-Android`) intentionally contains **only `README.md`** (sourced from [docs/README.desktop.md](docs/README.desktop.md)) pushed as an orphan single-commit tree. **Never push application source code to `desktop` / `MilkDayBook-Desktop-Android`.**
+- Compiled desktop and Android installers plus screenshots are uploaded directly as binary assets to the GitHub Release (`v1.0.0`).
 
 </details>
 
@@ -99,5 +99,5 @@ npm run build:apk             # Sync Capacitor assets & assemble debug APK into 
 ## 📄 License & Contact
 
 **All Rights Reserved © 2026 Imagiyy** (`package.json` marked `"private": true`).  
-Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0).  
+Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop-Android](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.0.0).  
 **Maintainer:** Imagiyy · **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)

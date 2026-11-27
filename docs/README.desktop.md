@@ -1,21 +1,21 @@
-# 🥛 Milk Day Book
+# 🥛 Milk Day Book (Desktop & Android)
 ### பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம் தினசரி குறிப்பேடு
 
 Offline-first desktop and mobile accounting suite for Primary Milk Producers Cooperative Societies (MPCS) across Windows, Linux, and Android.
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-15803d?style=for-the-badge&logo=github)](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0)
-[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-2563eb?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0)
-[![Mode](https://img.shields.io/badge/Storage-100%25%20Offline-0f766e?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop)
+[![Release](https://img.shields.io/badge/Release-v1.0.0-15803d?style=for-the-badge&logo=github)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.0.0)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-2563eb?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.0.0)
+[![Mode](https://img.shields.io/badge/Storage-100%25%20Offline-0f766e?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android)
 [![License](https://img.shields.io/badge/License-Freeware-475569?style=for-the-badge)](#license--contact)
 
-![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-hero.png)
+![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book-hero.png)
 
 <details>
 <summary>📸 Preview bilingual Tamil Annual Reconciliation UI &amp; bordered TAU-Marutham A4 PDF export</summary>
 
 | Tamil UI &amp; Annual Summary | Bordered TAU-Marutham Unicode PDF |
 | :---: | :---: |
-| ![Tamil Annual Summary screen showing zero-discrepancy April-to-March reconciliation](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-tamil-annual.png) | ![Bordered A4 Day Book PDF exported using TAU-Marutham Tamil Unicode font](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-pdf.png) |
+| ![Tamil Annual Summary screen showing zero-discrepancy April-to-March reconciliation](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book-tamil-annual.png) | ![Bordered A4 Day Book PDF exported using TAU-Marutham Tamil Unicode font](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book-pdf.png) |
 
 </details>
 
@@ -23,17 +23,17 @@ Offline-first desktop and mobile accounting suite for Primary Milk Producers Coo
 
 ## ⚡ Quickstart & Downloads (v1.0.0)
 
-Download the package for your system from [GitHub Releases v1.0.0](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0) and launch directly — no server setup, login, or internet connection required:
+Download the package for your system from [GitHub Releases v1.0.0](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.0.0) and launch directly — no server setup, login, or internet connection required:
 
 | Platform | Package | Size | When to Use | Download |
 | :--- | :--- | ---: | :--- | :--- |
-| **Windows** | **Lite Portable (`.exe`)** | **1.03 MiB** | Fastest start via built-in Edge WebView2 (Win 10/11) | [Milk.Day.Book.Lite.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Lite.1.0.0.exe) |
-| **Windows** | **Setup Wizard (`.exe`)** | 128.85 MiB | Guided installer with Start Menu &amp; Desktop shortcuts | [Milk.Day.Book.Setup.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Setup.1.0.0.exe) |
-| **Windows** | **Portable (`.exe`)** | 114.03 MiB | Self-contained Electron binary (USB / Windows 7+) | [Milk.Day.Book.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.1.0.0.exe) |
-| **Linux** | **AppImage** | 137.67 MiB | Universal single-file executable for any distro | [Milk.Day.Book-1.0.0.AppImage](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book-1.0.0.AppImage) |
-| **Linux** | **Debian Package (`.deb`)** | 107.99 MiB | Native desktop integration on Ubuntu / Debian / Mint | [milk-day-book_1.0.0_amd64.deb](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book_1.0.0_amd64.deb) |
-| **Linux** | **Archive (`.tar.gz`)** | 131.30 MiB | Portable extracted directory (`./milk-day-book`) | [milk-day-book-1.0.0.tar.gz](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-1.0.0.tar.gz) |
-| **Android** | **APK (`.apk`)** | 5.16 MiB | Android phones &amp; tablets (Android 8.0+) | [MilkDayBook.apk](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/MilkDayBook.apk) |
+| **Windows** | **Lite Portable (`.exe`)** | **1.03 MiB** | Fastest start via built-in Edge WebView2 (Win 10/11) | [Milk.Day.Book.Lite.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/Milk.Day.Book.Lite.1.0.0.exe) |
+| **Windows** | **Setup Wizard (`.exe`)** | 128.85 MiB | Guided installer with Start Menu &amp; Desktop shortcuts | [Milk.Day.Book.Setup.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/Milk.Day.Book.Setup.1.0.0.exe) |
+| **Windows** | **Portable (`.exe`)** | 114.03 MiB | Self-contained Electron binary (USB / Windows 7+) | [Milk.Day.Book.1.0.0.exe](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/Milk.Day.Book.1.0.0.exe) |
+| **Linux** | **AppImage** | 137.67 MiB | Universal single-file executable for any distro | [Milk.Day.Book-1.0.0.AppImage](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/Milk.Day.Book-1.0.0.AppImage) |
+| **Linux** | **Debian Package (`.deb`)** | 107.99 MiB | Native desktop integration on Ubuntu / Debian / Mint | [milk-day-book_1.0.0_amd64.deb](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book_1.0.0_amd64.deb) |
+| **Linux** | **Archive (`.tar.gz`)** | 131.30 MiB | Portable extracted directory (`./milk-day-book`) | [milk-day-book-1.0.0.tar.gz](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/milk-day-book-1.0.0.tar.gz) |
+| **Android** | **APK (`.apk`)** | 5.16 MiB | Android phones &amp; tablets (Android 8.0+) | [MilkDayBook.apk](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.0.0/MilkDayBook.apk) |
 
 ```bash
 # Linux AppImage (runs cleanly with no root privileges)
@@ -50,6 +50,10 @@ sudo apt install ./milk-day-book_1.0.0_amd64.deb
 - **`Milk.Day.Book.Lite.1.0.0.exe` (1.03 MiB):** Uses the Microsoft Edge WebView2 runtime already present on Windows 10/11. Ideal for low-bandwidth setups.
 - **`Milk.Day.Book.Setup.1.0.0.exe` (128.85 MiB):** Standard NSIS guided Setup Wizard (`oneClick=false`) letting you pick the install path cleanly and add Start Menu / Desktop shortcuts.
 - **`Milk.Day.Book.1.0.0.exe` (114.03 MiB):** Zero-install self-contained Electron bundle for offline USB drives or older Windows machines.
+
+### Installing on Android
+1. Download `MilkDayBook.apk` on your Android 8.0+ phone or tablet.
+2. Open the APK file and enable **Install unknown apps** if prompted.
 
 ### Backup Before Upgrading
 Use **Backup → Export JSON** inside the app before uninstalling or switching between Lite and Full desktop runtimes, as WebView2 and Electron store IndexedDB locally in separate app profiles.
@@ -93,6 +97,5 @@ Use **Backup → Export JSON** inside the app before uninstalling or switching b
 **Freeware — All Rights Reserved © 2026 [Imagiyy](mailto:zuwiabrar@gmail.com).**  
 This public repository hosts official documentation and compiled binary releases only (the application source code is maintained privately).
 
-- **Bug Reports & Feature Requests:** Open an issue in [Imagiyy/MilkDayBook-Desktop/issues](https://github.com/Imagiyy/MilkDayBook-Desktop/issues)
+- **Bug Reports & Feature Requests:** Open an issue in [Imagiyy/MilkDayBook-Desktop-Android/issues](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/issues)
 - **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)
-
