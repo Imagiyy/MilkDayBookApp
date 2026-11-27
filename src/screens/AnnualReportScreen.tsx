@@ -24,12 +24,14 @@ export const AnnualReportScreen: React.FC = () => {
     t,
     language,
     currentFinancialYear,
+    refreshFinancialYears,
     setActiveTab,
     showNotification,
   } = useApp();
 
   const [report, setReport] = useState<AnnualReportData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
   const [activeTab, setActiveReportTab] = useState<'reconciliation' | 'monthly' | 'milk' | 'credit' | 'debit' | 'others'>('reconciliation');
 
   useEffect(() => {
@@ -39,6 +41,9 @@ export const AnnualReportScreen: React.FC = () => {
       try {
         const data = await getAnnualReportData(currentFinancialYear.id);
         setReport(data);
+        if (Math.abs((data.financialYear.openingBalance || 0) - (currentFinancialYear.openingBalance || 0)) >= 0.005) {
+          await refreshFinancialYears();
+        }
       } catch (err) {
         console.error('Error generating annual report:', err);
       } finally {
@@ -48,9 +53,16 @@ export const AnnualReportScreen: React.FC = () => {
     loadReport();
   }, [currentFinancialYear]);
 
-  const handlePrintPdf = () => {
-    if (!report) return;
-    generateAnnualReportPdf(report, language);
+  const handlePrintPdf = async () => {
+    if (!report || generatingPdf) return;
+    setGeneratingPdf(true);
+    try {
+      await generateAnnualReportPdf(report, language);
+    } catch (err: any) {
+      showNotification(err.message || 'PDF generation failed', 'error');
+    } finally {
+      setGeneratingPdf(false);
+    }
   };
 
   const handleExportCsv = async () => {
@@ -119,11 +131,12 @@ export const AnnualReportScreen: React.FC = () => {
 
             <button
               onClick={handlePrintPdf}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-md shadow-emerald-200 transition"
+              disabled={generatingPdf}
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-md shadow-emerald-200 transition disabled:opacity-50"
               title="Print PDF Report"
             >
               <Printer className="w-4 h-4" />
-              <span>{t('printReport')}</span>
+              <span>{generatingPdf ? t('generatingPdf') : t('printReport')}</span>
             </button>
           </div>
         </div>
@@ -158,7 +171,9 @@ export const AnnualReportScreen: React.FC = () => {
               {report.isReconciled ? t('reconciledSuccess') : t('reconciliationMismatch')}
             </h3>
             <p className="text-xs text-slate-600 mt-1">
-              Annual 1 April Opening ({formatCurrency(report.openingBalanceOnApril1)}) + Annual Credit ({formatCurrency(report.annualTotalCredit)}) - Annual Debit ({formatCurrency(report.annualTotalDebit)}) = Calculated Closing ({formatCurrency(report.calculatedClosingBalance)}).
+              {language === 'ta'
+                ? `ஏப்ரல் 1 தொடக்க இருப்பு (${formatCurrency(report.openingBalanceOnApril1)}) + ஆண்டு வரவு (${formatCurrency(report.annualTotalCredit)}) - ஆண்டு செலவு (${formatCurrency(report.annualTotalDebit)}) = இறுதி இருப்பு (${formatCurrency(report.calculatedClosingBalance)}).`
+                : `1 April Opening (${formatCurrency(report.openingBalanceOnApril1)}) + Annual Credit (${formatCurrency(report.annualTotalCredit)}) - Annual Debit (${formatCurrency(report.annualTotalDebit)}) = Closing Balance (${formatCurrency(report.calculatedClosingBalance)}).`}
             </p>
           </div>
         </div>

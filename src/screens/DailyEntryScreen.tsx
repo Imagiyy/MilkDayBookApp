@@ -4,10 +4,13 @@ import {
   db, 
   saveDayEntryWithHeads, 
   getHeadAmountsForDate, 
-  copyPreviousDayData 
+  copyPreviousDayData,
+  getMilkTotals,
+  updateFinancialYearOpeningBalance,
+  repairFinancialYearBalances
 } from '../data/db';
 import { CREDIT_HEADS, DEBIT_HEADS } from '../data/accountHeads';
-import { DayEntry, EntryStatus } from '../types';
+import { DayEntry, EntryStatus, MilkExtraEntry } from '../types';
 import { formatCurrency, formatLitres, Decimal, safeSum, round2 } from '../utils/decimal';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { generateDailyDayBookPdf } from '../utils/pdfGenerator';
@@ -40,6 +43,7 @@ export const DailyEntryScreen: React.FC = () => {
     t,
     language,
     currentFinancialYear,
+    refreshFinancialYears,
     selectedDate,
     setSelectedDate,
     showNotification,
@@ -51,6 +55,9 @@ export const DailyEntryScreen: React.FC = () => {
   const [dayEntry, setDayEntry] = useState<DayEntry | null>(null);
   const [allDaysInYear, setAllDaysInYear] = useState<DayEntry[]>([]);
   const [headAmounts, setHeadAmounts] = useState<Record<string, { amount: number; description?: string }>>({});
+  const [savedOpeningOnApril1, setSavedOpeningOnApril1] = useState<number>(0);
+  const [savingOpening, setSavingOpening] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
   
   // Section UI toggles
   const [showAllCreditHeads, setShowAllCreditHeads] = useState(false);
@@ -74,6 +81,7 @@ export const DailyEntryScreen: React.FC = () => {
       if (!currentFinancialYear?.id) return;
       setLoading(true);
       try {
+        await repairFinancialYearBalances(currentFinancialYear.id);
         const days = await db.dayEntries
           .where('financialYearId')
           .equals(currentFinancialYear.id)
@@ -89,11 +97,15 @@ export const DailyEntryScreen: React.FC = () => {
 
         if (entry) {
           setDayEntry(entry);
+          if (entry.dayNumber === 1 || entry.date.endsWith('-04-01')) {
+            setSavedOpeningOnApril1(entry.openingBalance || 0);
+          }
           const heads = await getHeadAmountsForDate(currentFinancialYear.id, entry.date);
-          
-          // If C01 is empty and localSalesAmount is present, auto-fill C01
-          if (entry.localSalesAmount > 0 && (!heads['C01'] || heads['C01'].amount === 0)) {
-            heads['C01'] = { amount: entry.localSalesAmount, description: '' };
+          const milkTotals = getMilkTotals(entry);
+
+          // If C01 is empty and total localSalesAmount is present, auto-fill C01
+          if (milkTotals.localSalesAmount > 0 && (!heads['C01'] || heads['C01'].amount === 0)) {
+            heads['C01'] = { amount: milkTotals.localSalesAmount, description: '' };
           }
           setHeadAmounts(heads);
         }
@@ -121,26 +133,130 @@ export const DailyEntryScreen: React.FC = () => {
     }
   };
 
+  // Sync C01 (Local Sale credit head) cleanly from base + extra local cash sales
+  const syncLocalSalesToCredit = (updatedEntry: DayEntry) => {
+    const totals = getMilkTotals(updatedEntry);
+    setHeadAmounts(h => ({
+      ...h,
+      C01: {
+        amount: totals.localSalesAmount,
+        description: h['C01']?.description || '',
+      },
+    }));
+  };
+
   // Update a milk field
   const handleMilkChange = (field: keyof DayEntry, value: any) => {
     if (!dayEntry) return;
     const num = typeof value === 'number' ? value : parseFloat(value) || 0;
-    
+
     setDayEntry(prev => {
       if (!prev) return null;
       const updated = { ...prev, [field]: num };
 
-      // Auto-flow Milk Local Sales Amount to Credit Head C01
       if (field === 'localSalesAmount') {
-        setHeadAmounts(h => ({
-          ...h,
-          C01: {
-            amount: num,
-            description: h['C01']?.description || '',
-          },
-        }));
+        syncLocalSalesToCredit(updated);
       }
 
+      return updated;
+    });
+  };
+
+  // Persist April 1 opening balance manually across FY + cascade all days
+  const handleApplyAprilOpeningBalance = async (explicitValue?: number) => {
+    if (!dayEntry || !currentFinancialYear?.id || !isAprilFirst || isLocked) return;
+    const val = round2(explicitValue !== undefined ? explicitValue : dayEntry.openingBalance || 0);
+    if (Math.abs(val - savedOpeningOnApril1) < 0.005) return;
+    setSavingOpening(true);
+    try {
+      await updateFinancialYearOpeningBalance(currentFinancialYear.id, val);
+      setSavedOpeningOnApril1(val);
+      setDayEntry(prev => (prev ? { ...prev, openingBalance: val } : null));
+      await refreshFinancialYears();
+      showNotification(t('openingBalanceUpdated'), 'success');
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to update opening balance', 'error');
+    } finally {
+      setSavingOpening(false);
+    }
+  };
+
+  // Additional Milk Purchase Handlers
+  const handleAddExtraPurchase = () => {
+    if (!dayEntry) return;
+    const newItem: MilkExtraEntry = {
+      id: `mp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: '',
+      litres: 0,
+      amount: 0,
+      category: 'purchase',
+    };
+    setDayEntry(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        extraMilkPurchases: [...(prev.extraMilkPurchases || []), newItem],
+      };
+    });
+  };
+
+  const handleUpdateExtraPurchase = (id: string, patch: Partial<MilkExtraEntry>) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.extraMilkPurchases || []).map(item =>
+        item.id === id ? { ...item, ...patch } : item
+      );
+      return { ...prev, extraMilkPurchases: next };
+    });
+  };
+
+  const handleRemoveExtraPurchase = (id: string) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.extraMilkPurchases || []).filter(item => item.id !== id);
+      return { ...prev, extraMilkPurchases: next };
+    });
+  };
+
+  // Additional Milk Sales Handlers
+  const handleAddExtraSale = () => {
+    if (!dayEntry) return;
+    const newItem: MilkExtraEntry = {
+      id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: '',
+      litres: 0,
+      amount: 0,
+      category: 'local_sale',
+    };
+    setDayEntry(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        extraMilkSales: [...(prev.extraMilkSales || []), newItem],
+      };
+    });
+  };
+
+  const handleUpdateExtraSale = (id: string, patch: Partial<MilkExtraEntry>) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.extraMilkSales || []).map(item =>
+        item.id === id ? { ...item, ...patch } : item
+      );
+      const updated = { ...prev, extraMilkSales: next };
+      if ('amount' in patch || 'category' in patch) {
+        syncLocalSalesToCredit(updated);
+      }
+      return updated;
+    });
+  };
+
+  const handleRemoveExtraSale = (id: string) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.extraMilkSales || []).filter(item => item.id !== id);
+      const updated = { ...prev, extraMilkSales: next };
+      syncLocalSalesToCredit(updated);
       return updated;
     });
   };
@@ -309,6 +425,10 @@ export const DailyEntryScreen: React.FC = () => {
       
       // Update local state
       setDayEntry(prev => (prev ? { ...entryToSave, closingBalance: result.closingBalance } : null));
+      if (isAprilFirst) {
+        setSavedOpeningOnApril1(entryToSave.openingBalance || 0);
+        await refreshFinancialYears();
+      }
 
       let msg = t('savedSuccess');
       if (result.recalculatedCount > 0) {
@@ -345,6 +465,8 @@ export const DailyEntryScreen: React.FC = () => {
           unionSalesAmount: prevData.unionSalesAmount,
           freeGiftLitres: prevData.freeGiftLitres,
           freeGiftAmount: prevData.freeGiftAmount,
+          extraMilkPurchases: prevData.extraMilkPurchases,
+          extraMilkSales: prevData.extraMilkSales,
         };
       });
 
@@ -358,21 +480,28 @@ export const DailyEntryScreen: React.FC = () => {
   };
 
   // Generate Daily Day Book PDF
-  const handlePrintPdf = () => {
-    if (!dayEntry || !societySettings) return;
-    generateDailyDayBookPdf(
-      {
-        ...dayEntry,
-        totalCredit: liveTotals.totalCredit,
-        totalDebit: liveTotals.totalDebit,
-        closingBalance: liveTotals.closingBalance,
-      },
-      headAmounts,
-      societySettings,
-      CREDIT_HEADS,
-      DEBIT_HEADS,
-      language
-    );
+  const handlePrintPdf = async () => {
+    if (!dayEntry || !societySettings || generatingPdf) return;
+    setGeneratingPdf(true);
+    try {
+      await generateDailyDayBookPdf(
+        {
+          ...dayEntry,
+          totalCredit: liveTotals.totalCredit,
+          totalDebit: liveTotals.totalDebit,
+          closingBalance: liveTotals.closingBalance,
+        },
+        headAmounts,
+        societySettings,
+        CREDIT_HEADS,
+        DEBIT_HEADS,
+        language
+      );
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to generate PDF', 'error');
+    } finally {
+      setGeneratingPdf(false);
+    }
   };
 
   if (!currentFinancialYear) {
@@ -477,11 +606,12 @@ export const DailyEntryScreen: React.FC = () => {
 
             <button
               onClick={handlePrintPdf}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition"
+              disabled={generatingPdf}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition disabled:opacity-50"
               title="Print Daily Sheet"
             >
               <Printer className="w-3.5 h-3.5 text-emerald-600" />
-              <span>PDF</span>
+              <span>{generatingPdf ? t('generatingPdf') : 'PDF'}</span>
             </button>
           </div>
         </div>
@@ -496,8 +626,12 @@ export const DailyEntryScreen: React.FC = () => {
             </span>
             <p className="text-[11px] text-emerald-600 mt-0.5">
               {isAprilFirst
-                ? 'Editable only on 1 April as initial cash in hand.'
-                : 'Carried forward automatically from previous day closing.'}
+                ? (language === 'ta'
+                    ? 'ஏப்ரல் 1 அன்று மட்டும் கையிருப்பு தொடக்க இருப்பை உள்ளிடலாம். தானாக ஆண்டு முழுவதும் கணக்கிடப்படும்.'
+                    : 'Editable on 1 April as initial cash in hand. Automatically reflects across all days and Annual Summary.')
+                : (language === 'ta'
+                    ? 'முந்தைய நாளின் இறுதி இருப்பிலிருந்து தானாகக் கொண்டுவரப்பட்டது.'
+                    : 'Carried forward automatically from previous day closing.')}
             </p>
           </div>
 
@@ -511,9 +645,22 @@ export const DailyEntryScreen: React.FC = () => {
                 inputMode="decimal"
                 value={dayEntry.openingBalance || ''}
                 onChange={e => handleMilkChange('openingBalance', e.target.value)}
+                onBlur={() => handleApplyAprilOpeningBalance()}
                 placeholder="0.00"
                 className="w-36 px-3 py-1.5 rounded-xl border border-emerald-300 bg-white font-bold text-lg text-emerald-900 focus:outline-emerald-500"
               />
+              {Math.abs((dayEntry.openingBalance || 0) - savedOpeningOnApril1) >= 0.005 && (
+                <button
+                  type="button"
+                  disabled={savingOpening}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => handleApplyAprilOpeningBalance()}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
+                  title={t('saveOpeningBalance')}
+                >
+                  {savingOpening ? t('saving') : t('save')}
+                </button>
+              )}
             </div>
           ) : (
             <span className="text-xl sm:text-2xl font-black text-emerald-900">
@@ -581,128 +728,350 @@ export const DailyEntryScreen: React.FC = () => {
       </div>
 
       {/* SECTION 1: MILK TRANSACTIONS */}
-      {activeSection === 'milk' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
-          <div className="border-b border-slate-100 pb-2">
-            <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
-              <Droplet className="w-5 h-5 text-cyan-600" />
-              {t('sectionMilk')}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Record milk purchase, local sales, dairy union (Aavin) dispatches, and free gifts.
-            </p>
-          </div>
+      {activeSection === 'milk' && (() => {
+        const extraPurchases = dayEntry.extraMilkPurchases || [];
+        const extraSales = dayEntry.extraMilkSales || [];
+        const mTotals = getMilkTotals(dayEntry);
+        const totalSalesLitres = mTotals.localSalesLitres + mTotals.unionSalesLitres;
+        const totalSalesAmount = new Decimal(mTotals.localSalesAmount).add(mTotals.unionSalesAmount).toNumber();
+        const purchased = mTotals.purchaseLitres;
+        const distributed = mTotals.localSalesLitres + mTotals.unionSalesLitres + (dayEntry.freeGiftLitres || 0);
+        const diff = purchased - distributed;
+        const isDeficit = diff < -0.01;
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Milk Purchase */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-xs font-bold text-slate-700 block mb-2">
-                1. {t('milkPurchaseLitres')} & {t('milkPurchaseAmount')}
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    inputMode="decimal"
-                    disabled={isLocked}
-                    value={dayEntry.milkPurchaseLitres || ''}
-                    onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
-                    placeholder="0.0"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
-                  <FormulaInput
-                    disabled={isLocked}
-                    value={dayEntry.milkPurchaseAmount || ''}
-                    onChange={val => handleMilkChange('milkPurchaseAmount', val)}
-                    placeholder="0.00 (e.g. =100 x 32)"
-                    className="w-full"
-                  />
-                </div>
-              </div>
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+            <div className="border-b border-slate-100 pb-2">
+              <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+                <Droplet className="w-5 h-5 text-cyan-600" />
+                {t('sectionMilk')}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {language === 'ta'
+                  ? 'கொள்முதல் மற்றும் விற்பனைப் பிரிவுகளில் தேவைக்கேற்ப கூடுதல் பதிவுகளைச் சேர்க்கலாம்.'
+                  : 'Record milk purchase, local sales, dairy union dispatches, free gifts & additional manual entries.'}
+              </p>
             </div>
 
-            {/* Milk Local Sales */}
-            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-emerald-900 block">
-                  2. {t('milkLocalSalesLitres')} & {t('milkLocalSalesAmount')}
+            {/* 1. PURCHASE SECTION */}
+            <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
+                    <span>1. {t('milkPurchaseSection')}</span>
+                    <span className="text-[10px] font-bold bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded-full">
+                      {1 + extraPurchases.length}
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'ta'
+                      ? 'கொள்முதல் லிட்டர், தொகை & கூடுதல் கொள்முதல் பதிவுகள்'
+                      : 'Primary procurement + optional additional purchase entries'}
+                  </p>
+                </div>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={handleAddExtraPurchase}
+                    title={t('addMilkPurchase')}
+                    aria-label={t('addMilkPurchase')}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white shadow-sm transition active:scale-90 shrink-0"
+                  >
+                    <Plus className="w-5 h-5" strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
+
+              {/* Primary Milk Purchase Row */}
+              <div className="p-3 rounded-xl bg-white border border-slate-200">
+                <span className="text-xs font-bold text-slate-700 block mb-2">
+                  {t('milkPurchaseLitres')} & {t('milkPurchaseAmount')}
                 </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                  Auto flows to C01
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] text-emerald-800 block mb-1">Litres</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    inputMode="decimal"
-                    disabled={isLocked}
-                    value={dayEntry.localSalesLitres || ''}
-                    onChange={e => handleMilkChange('localSalesLitres', e.target.value)}
-                    placeholder="0.0"
-                    className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-emerald-800 block mb-1">Amount (₹) / Formula</label>
-                  <FormulaInput
-                    disabled={isLocked}
-                    value={dayEntry.localSalesAmount || ''}
-                    onChange={val => handleMilkChange('localSalesAmount', val)}
-                    placeholder="0.00 (e.g. =100 x 32)"
-                    className="w-full"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      inputMode="decimal"
+                      disabled={isLocked}
+                      value={dayEntry.milkPurchaseLitres || ''}
+                      onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
+                      placeholder="0.0"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                    <FormulaInput
+                      disabled={isLocked}
+                      value={dayEntry.milkPurchaseAmount || ''}
+                      onChange={val => handleMilkChange('milkPurchaseAmount', val)}
+                      placeholder="0.00 (e.g. =100 x 32)"
+                      className="w-full"
+                    />
+                  </div>
                 </div>
               </div>
+
+              {/* Additional Manual Purchase Rows */}
+              {extraPurchases.map((item, idx) => (
+                <div key={item.id} className="p-3 rounded-xl bg-cyan-50/50 border border-cyan-200 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-[11px] bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded shrink-0">
+                      P{idx + 2}
+                    </span>
+                    <input
+                      type="text"
+                      disabled={isLocked}
+                      value={item.label}
+                      onChange={e => handleUpdateExtraPurchase(item.id, { label: e.target.value })}
+                      placeholder={t('manualEntryParticulars')}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                    />
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExtraPurchase(item.id)}
+                        title="Remove purchase entry"
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        inputMode="decimal"
+                        disabled={isLocked}
+                        value={item.litres || ''}
+                        onChange={e => handleUpdateExtraPurchase(item.id, { litres: parseFloat(e.target.value) || 0 })}
+                        placeholder="0.0"
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                      <FormulaInput
+                        disabled={isLocked}
+                        value={item.amount || ''}
+                        onChange={val => handleUpdateExtraPurchase(item.id, { amount: val })}
+                        placeholder="0.00 (e.g. =50 x 34)"
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {extraPurchases.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs font-bold text-cyan-900">
+                  <span>{t('subtotalPurchase')}:</span>
+                  <span className="font-mono">
+                    {formatLitres(mTotals.purchaseLitres)} | {formatCurrency(mTotals.purchaseAmount)}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Milk Union Sales */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-xs font-bold text-slate-700 block mb-2">
-                3. {t('milkUnionSalesLitres')} & {t('milkUnionSalesAmount')}
-              </span>
-              <div className="grid grid-cols-2 gap-2">
+            {/* 2. SALES SECTION */}
+            <div className="p-3.5 sm:p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    inputMode="decimal"
-                    disabled={isLocked}
-                    value={dayEntry.unionSalesLitres || ''}
-                    onChange={e => handleMilkChange('unionSalesLitres', e.target.value)}
-                    placeholder="0.0"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
+                  <h4 className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-2">
+                    <span>2. {t('milkSalesSection')}</span>
+                    <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded-full">
+                      {2 + extraSales.length}
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-emerald-700">
+                    {language === 'ta'
+                      ? 'உள்ளூர் விற்பனை, ஒன்றிய விற்பனை & கூடுதல் விற்பனை பதிவுகள்'
+                      : 'Local sales, dairy union sales + optional additional sales entries'}
+                  </p>
                 </div>
-                <div>
-                  <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
-                  <FormulaInput
-                    disabled={isLocked}
-                    value={dayEntry.unionSalesAmount || ''}
-                    onChange={val => handleMilkChange('unionSalesAmount', val)}
-                    placeholder="0.00"
-                    className="w-full"
-                  />
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={handleAddExtraSale}
+                    title={t('addMilkSales')}
+                    aria-label={t('addMilkSales')}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition active:scale-90 shrink-0"
+                  >
+                    <Plus className="w-5 h-5" strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Local Sales */}
+                <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                  <div className="flex items-center justify-between mb-2 gap-1">
+                    <span className="text-xs font-bold text-emerald-900 block">
+                      {t('milkLocalSalesLitres')} & Amount
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded shrink-0">
+                      → C01
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-emerald-800 block mb-1">Litres</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        inputMode="decimal"
+                        disabled={isLocked}
+                        value={dayEntry.localSalesLitres || ''}
+                        onChange={e => handleMilkChange('localSalesLitres', e.target.value)}
+                        placeholder="0.0"
+                        className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-emerald-800 block mb-1">Amount (₹)</label>
+                      <FormulaInput
+                        disabled={isLocked}
+                        value={dayEntry.localSalesAmount || ''}
+                        onChange={val => handleMilkChange('localSalesAmount', val)}
+                        placeholder="0.00"
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Union Sales */}
+                <div className="p-3 rounded-xl bg-white border border-slate-200">
+                  <span className="text-xs font-bold text-slate-700 block mb-2">
+                    {t('milkUnionSalesLitres')} & Amount
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        inputMode="decimal"
+                        disabled={isLocked}
+                        value={dayEntry.unionSalesLitres || ''}
+                        onChange={e => handleMilkChange('unionSalesLitres', e.target.value)}
+                        placeholder="0.0"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-500 block mb-1">Amount (₹)</label>
+                      <FormulaInput
+                        disabled={isLocked}
+                        value={dayEntry.unionSalesAmount || ''}
+                        onChange={val => handleMilkChange('unionSalesAmount', val)}
+                        placeholder="0.00"
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
+
+              {/* Additional Manual Sales Rows */}
+              {extraSales.map((item, idx) => {
+                const isLocalCash = item.category !== 'union_sale';
+                return (
+                  <div key={item.id} className="p-3 rounded-xl bg-white border border-emerald-300 space-y-2 shadow-2xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded shrink-0">
+                        S{idx + 3}
+                      </span>
+                      <input
+                        type="text"
+                        disabled={isLocked}
+                        value={item.label}
+                        onChange={e => handleUpdateExtraSale(item.id, { label: e.target.value })}
+                        placeholder={t('manualEntryParticulars')}
+                        className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() =>
+                          handleUpdateExtraSale(item.id, {
+                            category: isLocalCash ? 'union_sale' : 'local_sale',
+                          })
+                        }
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                          isLocalCash
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : 'bg-slate-100 text-slate-700 border-slate-300'
+                        }`}
+                        title="Toggle Local Cash (auto C01) vs Union/Credit Sale"
+                      >
+                        {isLocalCash ? t('salesCategoryLocal') : t('salesCategoryUnion')}
+                      </button>
+                      {!isLocked && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExtraSale(item.id)}
+                          title="Remove sales entry"
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          inputMode="decimal"
+                          disabled={isLocked}
+                          value={item.litres || ''}
+                          onChange={e => handleUpdateExtraSale(item.id, { litres: parseFloat(e.target.value) || 0 })}
+                          placeholder="0.0"
+                          className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                        <FormulaInput
+                          disabled={isLocked}
+                          value={item.amount || ''}
+                          onChange={val => handleUpdateExtraSale(item.id, { amount: val })}
+                          placeholder="0.00 (e.g. =40 x 46)"
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {extraSales.length > 0 && (
+                <div className="pt-2 border-t border-emerald-200 flex items-center justify-between text-xs font-bold text-emerald-900">
+                  <span>{t('subtotalSales')}:</span>
+                  <span className="font-mono">
+                    {formatLitres(totalSalesLitres)} | {formatCurrency(totalSalesAmount)}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Free Gift Milk to Staff */}
+            {/* 3. Free Gift Milk to Staff */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold text-slate-700 block">
-                  4. {t('freeGiftLitres')} & {t('freeGiftAmount')}
+                  3. {t('freeGiftLitres')} & {t('freeGiftAmount')}
                 </span>
                 <span className="text-[10px] text-slate-500">
                   (Audit / Non-cash)
@@ -743,38 +1112,29 @@ export const DailyEntryScreen: React.FC = () => {
                 className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               />
             </div>
-          </div>
 
-          {/* Milk Reconciliation Strip */}
-          {(() => {
-            const purchased = dayEntry.milkPurchaseLitres || 0;
-            const distributed = (dayEntry.localSalesLitres || 0) + (dayEntry.unionSalesLitres || 0) + (dayEntry.freeGiftLitres || 0);
-            const diff = purchased - distributed;
-            const isDeficit = diff < -0.01;
-
-            return (
-              <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                isDeficit ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <div className="text-xs">
-                  <span className="font-bold text-slate-700">Milk Distribution Summary:</span>
-                  <span className="ml-2 font-mono">
-                    Purchased: {formatLitres(purchased)} | Distributed: {formatLitres(distributed)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-600">Balance / Loss:</span>
-                  <span className={`text-xs font-extrabold font-mono px-2 py-0.5 rounded ${
-                    isDeficit ? 'bg-red-200 text-red-900' : 'bg-emerald-100 text-emerald-900'
-                  }`}>
-                    {diff >= 0 ? `+${diff.toFixed(2)} L` : `${diff.toFixed(2)} L`}
-                  </span>
-                </div>
+            {/* Milk Reconciliation Strip */}
+            <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+              isDeficit ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-200'
+            }`}>
+              <div className="text-xs">
+                <span className="font-bold text-slate-700">Milk Distribution Summary:</span>
+                <span className="ml-2 font-mono">
+                  Purchased: {formatLitres(purchased)} | Distributed: {formatLitres(distributed)}
+                </span>
               </div>
-            );
-          })()}
-        </div>
-      )}
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-600">Balance / Loss:</span>
+                <span className={`text-xs font-extrabold font-mono px-2 py-0.5 rounded ${
+                  isDeficit ? 'bg-red-200 text-red-900' : 'bg-emerald-100 text-emerald-900'
+                }`}>
+                  {diff >= 0 ? `+${diff.toFixed(2)} L` : `${diff.toFixed(2)} L`}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SECTION 2: CREDIT HEADS (C01 to C17) */}
       {activeSection === 'credit' && (

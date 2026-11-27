@@ -17,13 +17,13 @@ Direct standalone downloads available from [GitHub Releases v1.0.0](https://gith
 
 | Platform | Format | File Name | Size | Direct Download & Instructions |
 | :--- | :--- | :--- | :--- | :--- |
-| **Windows** | **Lite Portable (.exe)** | `Milk.Day.Book.Lite.1.0.0.exe` | **⚡ 718 KB** | [⬇ Download Ultra-Lite EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Lite.1.0.0.exe)<br>**Super-Lightweight Standalone**. Uses Windows built-in Edge engine. No install needed! |
-| **Windows** | **Portable (.exe)** | `Milk.Day.Book.1.0.0.exe` | **114 MB** | [⬇ Download Portable EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.1.0.0.exe)<br>Self-contained Electron portable with bundled Chromium. |
-| **Windows** | **Installer (.exe)** | `Milk.Day.Book.Setup.1.0.0.exe` | **129 MB** | [⬇ Download Installer EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Setup.1.0.0.exe)<br>Standard installer with Desktop & Start Menu shortcuts. |
-| **Linux** | **AppImage** | `Milk.Day.Book-1.0.0.AppImage` | **137 MB** | [⬇ Download AppImage](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book-1.0.0.AppImage)<br>Universal standalone executable. `chmod +x` & run. |
+| **Windows** | **Lite Portable (.exe)** | `Milk.Day.Book.Lite.1.0.0.exe` | **⚡ 1.1 MB** | [⬇ Download Ultra-Lite EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Lite.1.0.0.exe)<br>**Super-Lightweight Standalone**. Uses Windows built-in Edge engine. No install needed! |
+| **Windows** | **Portable (.exe)** | `Milk.Day.Book.1.0.0.exe` | **115 MB** | [⬇ Download Portable EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.1.0.0.exe)<br>Self-contained Electron portable with bundled Chromium. |
+| **Windows** | **Installer (.exe)** | `Milk.Day.Book.Setup.1.0.0.exe` | **129 MB** | [⬇ Download Installer EXE](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book.Setup.1.0.0.exe)<br>Standard Windows Setup wizard with Desktop & Start Menu shortcuts. |
+| **Linux** | **AppImage** | `Milk.Day.Book-1.0.0.AppImage` | **138 MB** | [⬇ Download AppImage](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/Milk.Day.Book-1.0.0.AppImage)<br>Universal standalone executable. `chmod +x` & run. |
 | **Linux** | **Debian (.deb)** | `milk-day-book_1.0.0_amd64.deb` | **108 MB** | [⬇ Download .deb](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book_1.0.0_amd64.deb)<br>Ubuntu / Debian / Mint package. `sudo dpkg -i`. |
-| **Linux** | **Tarball (.tar.gz)** | `milk-day-book-1.0.0.tar.gz` | **131 MB** | [⬇ Download Tarball](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-1.0.0.tar.gz)<br>Extract and run `./milk-day-book`. |
-| **Android** | **APK (.apk)** | `MilkDayBook.apk` | **4.4 MB** | [⬇ Download APK](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/MilkDayBook.apk)<br>Android phones & tablets (Android 8.0+). |
+| **Linux** | **Tarball (.tar.gz)** | `milk-day-book-1.0.0.tar.gz` | **132 MB** | [⬇ Download Tarball](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/milk-day-book-1.0.0.tar.gz)<br>Extract and run `./milk-day-book`. |
+| **Android** | **APK (.apk)** | `MilkDayBook.apk` | **5.2 MB** | [⬇ Download APK](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/download/v1.0.0/MilkDayBook.apk)<br>Android phones & tablets (Android 8.0+). |
 
 ---
 
@@ -34,18 +34,17 @@ Direct standalone downloads available from [GitHub Releases v1.0.0](https://gith
 - Switch seamlessly between societies with a dedicated switcher modal.
 - Society-isolated databases: each society has its own financial years, cash transactions, and reports.
 
-### 2. ➕ Dynamic Custom Heads (+ Add Heading)
-- Need to record 2 to 3 custom headings manually at the end of Credit or Debit sections?
-- Click the sleek **+** button under **Other Credit Receipts (Custom Heads)** or **Other Debit Expenses (Custom Heads)** to add unlimited custom heads.
-- Custom headings carry forward full audit validation and custom title/narration tracking.
-- Real-time badge counter indicates active custom heads.
+### 2. ➕ Dynamic Custom Heads & Manual Milk Entries (+ Add)
+- Add unlimited manual entries in both **Milk Purchase** and **Milk Sales** sections (e.g., Morning/Evening shifts, Cow/Buffalo milk, Booth sales → auto cash C01 or Union/Credit sales).
+- Click the sleek **+** button under **Other Credit Receipts (Custom Heads)** or **Other Debit Expenses (Custom Heads)** to add unlimited custom headings with narration tracking.
+- Real-time badge counters indicate active entries cleanly.
 
 ### 3. 🧮 Formula Calculation in Milk Amount Fields
 - Directly type mathematical formulas in milk procurement or sales amount inputs:
   - `=100 x 32` → Evaluates to `₹3,200.00`
   - `=120.5 * 34.5` → Evaluates to `₹4,157.25`
   - `=50 + 20 * 30` → Evaluates according to operator precedence
-- Live preview displays the evaluated result while typing; evaluates permanently on blur or Enter.
+- Evaluates live as you type and commits permanently on Save, Enter, or Blur.
 
 ### 4. 🌐 Complete Bilingual Support (இருமொழி இடைமுகம்)
 - Instant 1-click toggle between **தமிழ் (Tamil)** and **English**.
@@ -58,15 +57,15 @@ Direct standalone downloads available from [GitHub Releases v1.0.0](https://gith
 
 ### 6. 📅 Financial Year Management (1 April – 31 March)
 - Full 365 days (366 days for leap years, including 29 February).
-- Automated cash carry-forward: `Closing Balance = Opening Balance + Total Credit - Total Debit`.
-- **Cascade Recalculation Engine**: Editing any previous day automatically recalculates subsequent opening and closing balances across the entire financial year.
+- **1 April Manual Opening Balance**: Any manual opening balance added or edited on 1 April automatically cascades across all 365/366 days and reconciles cleanly in the Annual Summary.
+- `Closing Balance = Opening Balance + Total Credit - Total Debit`.
 - Lock & finalize financial years to prevent unauthorized edits.
 
-### 7. 📑 Audit-Ready PDF & Excel Reports
-- **Daily Day Book Sheet**: Generates high-resolution printable PDF day books.
-- **Annual Reconciliation Certificate**: Full 46-head annual summary with milk summary and audit reconciliation status.
+### 7. 📑 Audit-Ready PDF (Marutham Unicode Font) & Excel Reports
+- **Official TAU-Marutham Tamil Unicode Font**: Embedded Tamil Virtual Academy **Marutham Unicode** Regular & Bold TTF fonts ensure flawless vowel signs and conjuncts with zero rendering deviation in PDF exports.
+- **Bordered A4 Print Layout**: Daily Day Book sheets and Multi-page Annual Statements render inside clean bordered A4 frames with tabular numeric alignment and paginated headers/signatures.
 - **Excel/CSV Export**: Complete annual financial ledger exported with UTF-8 BOM encoding for perfect Tamil rendering in Microsoft Excel.
-- **Backup & Restore**: Export encrypted JSON backups and restore on any other computer or mobile device.
+- **Backup & Restore**: Export JSON backups and restore on any computer or mobile device.
 
 ---
 

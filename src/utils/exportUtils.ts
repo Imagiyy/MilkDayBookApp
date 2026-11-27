@@ -1,4 +1,4 @@
-import { db } from '../data/db';
+import { db, getMilkTotals } from '../data/db';
 import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings } from '../types';
 import { ALL_HEADS, getHeadByCode } from '../data/accountHeads';
 
@@ -130,17 +130,18 @@ export async function exportYearToCsv(financialYearId: number, lang: 'ta' | 'en'
       headAmountsMap[h.headCode] = h.amount;
     }
 
+    const mTotals = getMilkTotals(day);
     const row = [
       String(day.dayNumber),
       day.date,
       day.status,
       day.openingBalance.toFixed(2),
-      day.milkPurchaseLitres.toFixed(2),
-      day.milkPurchaseAmount.toFixed(2),
-      day.localSalesLitres.toFixed(2),
-      day.localSalesAmount.toFixed(2),
-      day.unionSalesLitres.toFixed(2),
-      day.unionSalesAmount.toFixed(2),
+      mTotals.purchaseLitres.toFixed(2),
+      mTotals.purchaseAmount.toFixed(2),
+      mTotals.localSalesLitres.toFixed(2),
+      mTotals.localSalesAmount.toFixed(2),
+      mTotals.unionSalesLitres.toFixed(2),
+      mTotals.unionSalesAmount.toFixed(2),
       day.freeGiftLitres.toFixed(2),
       day.totalCredit.toFixed(2),
       day.totalDebit.toFixed(2),

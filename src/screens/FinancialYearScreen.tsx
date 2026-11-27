@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { createFinancialYear, db } from '../data/db';
+import { createFinancialYear, db, updateFinancialYearOpeningBalance } from '../data/db';
 import { formatCurrency } from '../utils/decimal';
 import { isFinancialYearLeap, getDaysInFinancialYear } from '../utils/dateUtils';
 import { FinancialYear } from '../types';
-import { Plus, CheckCircle2, Lock, Unlock, Trash2, Calendar, AlertCircle, ArrowRight } from 'lucide-react';
+import { Plus, CheckCircle2, Lock, Unlock, Trash2, Calendar, AlertCircle, ArrowRight, Pencil, Check, X } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 export const FinancialYearScreen: React.FC = () => {
@@ -29,6 +29,8 @@ export const FinancialYearScreen: React.FC = () => {
   // Modal states
   const [yearToLock, setYearToLock] = useState<FinancialYear | null>(null);
   const [yearToDelete, setYearToDelete] = useState<FinancialYear | null>(null);
+  const [editingOpeningId, setEditingOpeningId] = useState<number | null>(null);
+  const [editingOpeningVal, setEditingOpeningVal] = useState<string>('');
 
   const handleCreateYear = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,9 +261,62 @@ export const FinancialYearScreen: React.FC = () => {
                       <p className="text-xs text-slate-500 mt-1">
                         {fy.startDate} to {fy.endDate} • {fy.totalDays} {language === 'ta' ? 'நாட்கள்' : 'Days'}
                       </p>
-                      <p className="text-xs font-semibold text-emerald-700 mt-1">
-                        {t('openingBalanceApril1')}: {formatCurrency(fy.openingBalance)}
-                      </p>
+                      {editingOpeningId === fy.id ? (
+                        <div className="flex items-center gap-1.5 mt-1.5">
+                          <span className="text-xs font-bold text-emerald-800">₹</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            inputMode="decimal"
+                            value={editingOpeningVal}
+                            onChange={e => setEditingOpeningVal(e.target.value)}
+                            className="w-32 px-2 py-1 text-xs font-bold rounded-lg border border-emerald-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!fy.id) return;
+                              const num = parseFloat(editingOpeningVal) || 0;
+                              await updateFinancialYearOpeningBalance(fy.id, num);
+                              await refreshFinancialYears();
+                              setEditingOpeningId(null);
+                              showNotification(t('openingBalanceUpdated'), 'success');
+                            }}
+                            className="p-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"
+                            title={t('save')}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingOpeningId(null)}
+                            className="p-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md"
+                            title={t('cancel')}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 mt-1">
+                          <p className="text-xs font-semibold text-emerald-700">
+                            {t('openingBalanceApril1')}: {formatCurrency(fy.openingBalance)}
+                          </p>
+                          {!isLocked && fy.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingOpeningId(fy.id!);
+                                setEditingOpeningVal(String(fy.openingBalance || 0));
+                              }}
+                              className="p-1 rounded-md text-emerald-700 hover:bg-emerald-50 border border-emerald-200 transition"
+                              title={t('edit')}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { evaluateFormula } from '../utils/formulaEvaluator';
 import { Calculator, Check } from 'lucide-react';
 
@@ -27,6 +27,11 @@ export const FormulaInput: React.FC<FormulaInputProps> = ({
     if (value === 0 || value === '0' || value === '') return '';
     return String(value);
   });
+  const textRef = useRef<string>(text);
+  const setSyncedText = (next: string) => {
+    textRef.current = next;
+    setText(next);
+  };
 
   const [preview, setPreview] = useState<number | null>(null);
   const [isFormula, setIsFormula] = useState(false);
@@ -35,22 +40,23 @@ export const FormulaInput: React.FC<FormulaInputProps> = ({
   // Sync when prop value changes from outside
   useEffect(() => {
     if (typeof value === 'number') {
-      if (value === 0 && !text) {
+      if (value === 0 && !textRef.current) {
         // keep empty
       } else if (!isFormula) {
-        setText(value === 0 ? '' : String(value));
+        setSyncedText(value === 0 ? '' : String(value));
       }
     }
   }, [value]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
-    setText(raw);
+    setSyncedText(raw);
 
     const evalRes = evaluateFormula(raw);
     if (evalRes.isFormula && evalRes.success && evalRes.result !== null) {
       setPreview(evalRes.result);
       setIsFormula(true);
+      onChange(evalRes.result, raw);
     } else {
       setPreview(null);
       setIsFormula(false);
@@ -66,21 +72,22 @@ export const FormulaInput: React.FC<FormulaInputProps> = ({
     }
   };
 
-  const handleBlurOrCommit = () => {
+  const handleBlurOrCommit = (overrideRaw?: string) => {
     setShowHelper(false);
-    if (!text.trim()) {
+    const activeRaw = overrideRaw !== undefined ? overrideRaw : textRef.current;
+    if (!activeRaw.trim()) {
       onChange(0);
-      setText('');
+      setSyncedText('');
       setPreview(null);
       setIsFormula(false);
       return;
     }
 
-    const evalRes = evaluateFormula(text);
+    const evalRes = evaluateFormula(activeRaw);
     if (evalRes.success && evalRes.result !== null) {
-      onChange(evalRes.result, evalRes.isFormula ? text : undefined);
+      onChange(evalRes.result, evalRes.isFormula ? activeRaw : undefined);
       // Replace input text with calculated number
-      setText(evalRes.result === 0 ? '' : String(evalRes.result));
+      setSyncedText(evalRes.result === 0 ? '' : String(evalRes.result));
       setPreview(null);
       setIsFormula(false);
     }
@@ -89,25 +96,26 @@ export const FormulaInput: React.FC<FormulaInputProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleBlurOrCommit();
+      handleBlurOrCommit(e.currentTarget.value);
       (e.target as HTMLInputElement).blur();
     }
   };
 
   // Quick insert operator for mobile touch convenience
   const insertSymbol = (sym: string) => {
-    let newText = text;
+    let newText = textRef.current;
     if (!newText.startsWith('=') && !/[xX*+/×÷-]/.test(newText) && newText.length > 0) {
       // If user has a number typed and taps an operator, prefix with '=' or just append operator
       newText = newText + ' ' + sym + ' ';
     } else {
       newText = (newText ? newText + ' ' : '=') + sym + ' ';
     }
-    setText(newText);
+    setSyncedText(newText);
     const evalRes = evaluateFormula(newText);
     if (evalRes.isFormula && evalRes.success && evalRes.result !== null) {
       setPreview(evalRes.result);
       setIsFormula(true);
+      onChange(evalRes.result, newText);
     }
   };
 
@@ -125,7 +133,7 @@ export const FormulaInput: React.FC<FormulaInputProps> = ({
           disabled={disabled}
           value={text}
           onChange={handleTextChange}
-          onBlur={handleBlurOrCommit}
+          onBlur={e => handleBlurOrCommit(e.currentTarget.value)}
           onKeyDown={handleKeyDown}
           onFocus={() => setShowHelper(true)}
           placeholder={placeholder}

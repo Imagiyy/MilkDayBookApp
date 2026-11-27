@@ -1,5 +1,5 @@
 import Dexie, { Table } from 'dexie';
-import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings, AnnualReportData, HeadSummary, MonthSummary } from '../types';
+import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings, AnnualReportData, HeadSummary, MonthSummary, MilkExtraEntry } from '../types';
 import { CREDIT_HEADS, DEBIT_HEADS, ALL_HEADS, getHeadByCode } from './accountHeads';
 import { getDaysInFinancialYear, generateDatesForFinancialYear } from '../utils/dateUtils';
 import { Decimal, safeSum, round2 } from '../utils/decimal';
@@ -129,6 +129,48 @@ export async function deleteSociety(societyId: number): Promise<void> {
   });
 }
 
+export function getMilkTotals(entry: DayEntry): {
+  purchaseLitres: number;
+  purchaseAmount: number;
+  localSalesLitres: number;
+  localSalesAmount: number;
+  unionSalesLitres: number;
+  unionSalesAmount: number;
+} {
+  const extraPurchases = entry.extraMilkPurchases || [];
+  const extraSales = entry.extraMilkSales || [];
+
+  let extraPurchaseLitres = 0;
+  let extraPurchaseAmount = new Decimal(0);
+  for (const item of extraPurchases) {
+    extraPurchaseLitres += item.litres || 0;
+    extraPurchaseAmount = extraPurchaseAmount.add(item.amount || 0);
+  }
+
+  let extraLocalLitres = 0;
+  let extraLocalAmount = new Decimal(0);
+  let extraUnionLitres = 0;
+  let extraUnionAmount = new Decimal(0);
+  for (const item of extraSales) {
+    if (item.category === 'union_sale') {
+      extraUnionLitres += item.litres || 0;
+      extraUnionAmount = extraUnionAmount.add(item.amount || 0);
+    } else {
+      extraLocalLitres += item.litres || 0;
+      extraLocalAmount = extraLocalAmount.add(item.amount || 0);
+    }
+  }
+
+  return {
+    purchaseLitres: round2((entry.milkPurchaseLitres || 0) + extraPurchaseLitres),
+    purchaseAmount: extraPurchaseAmount.add(entry.milkPurchaseAmount || 0).toNumber(),
+    localSalesLitres: round2((entry.localSalesLitres || 0) + extraLocalLitres),
+    localSalesAmount: extraLocalAmount.add(entry.localSalesAmount || 0).toNumber(),
+    unionSalesLitres: round2((entry.unionSalesLitres || 0) + extraUnionLitres),
+    unionSalesAmount: extraUnionAmount.add(entry.unionSalesAmount || 0).toNumber(),
+  };
+}
+
 /**
  * Create a new Financial Year and pre-populate all 365 or 366 dates
  */
@@ -157,6 +199,7 @@ export async function createFinancialYear(
   const endDate = `${startYear + 1}-03-31`;
   const totalDays = getDaysInFinancialYear(startYear);
   const now = new Date().toISOString();
+  const initialOpening = round2(openingBalance);
 
   const newFY: FinancialYear = {
     societyId: targetSocietyId,
@@ -164,7 +207,7 @@ export async function createFinancialYear(
     startYear,
     startDate,
     endDate,
-    openingBalance: round2(openingBalance),
+    openingBalance: initialOpening,
     status: 'open',
     totalDays,
     createdAt: now,
@@ -180,8 +223,8 @@ export async function createFinancialYear(
       financialYearId: fyId,
       date,
       dayNumber: index + 1,
-      // Only April 1 gets the initial opening balance. All other days start at 0 until calculated.
-      openingBalance: index === 0 ? round2(openingBalance) : 0,
+      // April 1 opening balance carries forward across all days until credits/debits change it
+      openingBalance: initialOpening,
       milkPurchaseLitres: 0,
       milkPurchaseAmount: 0,
       localSalesLitres: 0,
@@ -190,9 +233,11 @@ export async function createFinancialYear(
       unionSalesAmount: 0,
       freeGiftLitres: 0,
       freeGiftAmount: 0,
+      extraMilkPurchases: [],
+      extraMilkSales: [],
       totalCredit: 0,
       totalDebit: 0,
-      closingBalance: index === 0 ? round2(openingBalance) : 0,
+      closingBalance: initialOpening,
       status: 'not_started',
       createdAt: now,
       updatedAt: now,
@@ -200,6 +245,124 @@ export async function createFinancialYear(
 
     await db.dayEntries.bulkAdd(initialEntries);
     return { ...newFY, id: fyId };
+  });
+}
+
+/**
+ * Update the 1 April manual opening balance for a financial year
+ * and recalculate the opening & closing balance chain across all days.
+ */
+export async function updateFinancialYearOpeningBalance(
+  financialYearId: number,
+  newOpeningBalance: number
+): Promise<void> {
+  const cleanOpening = round2(newOpeningBalance);
+  const now = new Date().toISOString();
+
+  await db.transaction('rw', [db.financialYears, db.dayEntries], async () => {
+    await db.financialYears.update(financialYearId, {
+      openingBalance: cleanOpening,
+      updatedAt: now,
+    });
+
+    const days = await db.dayEntries
+      .where('financialYearId')
+      .equals(financialYearId)
+      .sortBy('date');
+
+    if (days.length === 0) return;
+
+    let prevClosing = cleanOpening;
+    const daysToUpdate: DayEntry[] = [];
+
+    for (let i = 0; i < days.length; i++) {
+      const day = days[i];
+      const expectedOpening = i === 0 ? cleanOpening : prevClosing;
+      const expectedClosing = new Decimal(expectedOpening)
+        .add(day.totalCredit || 0)
+        .sub(day.totalDebit || 0)
+        .toNumber();
+
+      if (
+        Math.abs((day.openingBalance || 0) - expectedOpening) >= 0.005 ||
+        Math.abs((day.closingBalance || 0) - expectedClosing) >= 0.005
+      ) {
+        daysToUpdate.push({
+          ...day,
+          openingBalance: expectedOpening,
+          closingBalance: expectedClosing,
+          updatedAt: now,
+        });
+      }
+      prevClosing = expectedClosing;
+    }
+
+    if (daysToUpdate.length > 0) {
+      await db.dayEntries.bulkPut(daysToUpdate);
+    }
+  });
+}
+
+/**
+ * Ensure April 1 opening balance (including manual edits on Day 1) and the full
+ * day-by-day opening/closing chain are synchronized and consistent across the FY.
+ */
+export async function repairFinancialYearBalances(financialYearId: number): Promise<void> {
+  await db.transaction('rw', [db.financialYears, db.dayEntries], async () => {
+    const fy = await db.financialYears.get(financialYearId);
+    if (!fy) return;
+
+    const days = await db.dayEntries
+      .where('financialYearId')
+      .equals(financialYearId)
+      .sortBy('date');
+
+    if (days.length === 0) return;
+
+    const day1 = days[0];
+    let authoritativeOpening = round2(fy.openingBalance || 0);
+
+    // If Day 1 was manually edited (or holds a manual opening balance when FY had 0),
+    // treat Day 1's openingBalance as the authoritative April 1 opening balance.
+    if (Math.abs((day1.openingBalance || 0) - authoritativeOpening) >= 0.005) {
+      if (day1.status !== 'not_started' || (authoritativeOpening === 0 && (day1.openingBalance || 0) !== 0)) {
+        authoritativeOpening = round2(day1.openingBalance || 0);
+        await db.financialYears.update(financialYearId, {
+          openingBalance: authoritativeOpening,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    let prevClosing = authoritativeOpening;
+    const daysToUpdate: DayEntry[] = [];
+    const now = new Date().toISOString();
+
+    for (let i = 0; i < days.length; i++) {
+      const day = days[i];
+      const expectedOpening = i === 0 ? authoritativeOpening : prevClosing;
+      const expectedClosing = new Decimal(expectedOpening)
+        .add(day.totalCredit || 0)
+        .sub(day.totalDebit || 0)
+        .toNumber();
+
+      if (
+        Math.abs((day.openingBalance || 0) - expectedOpening) >= 0.005 ||
+        Math.abs((day.closingBalance || 0) - expectedClosing) >= 0.005
+      ) {
+        daysToUpdate.push({
+          ...day,
+          openingBalance: expectedOpening,
+          closingBalance: expectedClosing,
+          updatedAt: now,
+        });
+      }
+      prevClosing = expectedClosing;
+    }
+
+    if (daysToUpdate.length > 0) {
+      await db.dayEntries.bulkPut(daysToUpdate);
+    }
   });
 }
 
@@ -224,10 +387,26 @@ export async function saveDayEntryWithHeads(
     }
   }
 
-  // Ensure C01 (Local Sale) is set from localSalesAmount if localSalesAmount is positive
-  if (entry.localSalesAmount > 0 && (!headAmounts['C01'] || headAmounts['C01'].amount === 0)) {
+  // Clean empty extra milk rows before persisting
+  const cleanedExtraPurchases = (entry.extraMilkPurchases || []).filter(
+    item => item.label.trim().length > 0 || (item.litres || 0) > 0 || (item.amount || 0) > 0
+  );
+  const cleanedExtraSales = (entry.extraMilkSales || []).filter(
+    item => item.label.trim().length > 0 || (item.litres || 0) > 0 || (item.amount || 0) > 0
+  );
+
+  const normalizedEntry: DayEntry = {
+    ...entry,
+    extraMilkPurchases: cleanedExtraPurchases,
+    extraMilkSales: cleanedExtraSales,
+  };
+
+  const milkTotals = getMilkTotals(normalizedEntry);
+
+  // Ensure C01 (Local Sale) is set from total localSalesAmount (base + extra local sales) if C01 wasn't set
+  if (milkTotals.localSalesAmount > 0 && (!headAmounts['C01'] || headAmounts['C01'].amount === 0)) {
     headAmounts['C01'] = {
-      amount: entry.localSalesAmount,
+      amount: milkTotals.localSalesAmount,
       description: headAmounts['C01']?.description || '',
     };
   }
@@ -248,11 +427,13 @@ export async function saveDayEntryWithHeads(
     }
   }
 
-  const openingDec = new Decimal(entry.openingBalance);
+  const cleanOpening = round2(normalizedEntry.openingBalance || 0);
+  const openingDec = new Decimal(cleanOpening);
   const closingDec = openingDec.add(totalCreditDec).sub(totalDebitDec);
 
   const updatedEntry: DayEntry = {
-    ...entry,
+    ...normalizedEntry,
+    openingBalance: cleanOpening,
     totalCredit: totalCreditDec.toNumber(),
     totalDebit: totalDebitDec.toNumber(),
     closingBalance: closingDec.toNumber(),
@@ -260,6 +441,15 @@ export async function saveDayEntryWithHeads(
   };
 
   return await db.transaction('rw', [db.dayEntries, db.dayHeadAmounts, db.financialYears], async () => {
+    const fy = await db.financialYears.get(updatedEntry.financialYearId);
+    const isAprilFirstEntry = updatedEntry.dayNumber === 1 || (fy && updatedEntry.date === fy.startDate);
+
+    if (isAprilFirstEntry && fy) {
+      await db.financialYears.update(updatedEntry.financialYearId, {
+        openingBalance: cleanOpening,
+        updatedAt: updatedEntry.updatedAt,
+      });
+    }
     // 1. Update or create the day entry
     if (updatedEntry.id) {
       await db.dayEntries.put(updatedEntry);
@@ -386,6 +576,8 @@ export async function copyPreviousDayData(
   unionSalesAmount: number;
   freeGiftLitres: number;
   freeGiftAmount: number;
+  extraMilkPurchases: MilkExtraEntry[];
+  extraMilkSales: MilkExtraEntry[];
   headAmounts: Record<string, { amount: number; description?: string }>;
 } | null> {
   const allDays = await db.dayEntries
@@ -400,6 +592,7 @@ export async function copyPreviousDayData(
 
   const prevDay = allDays[idx - 1];
   const prevHeads = await getHeadAmountsForDate(financialYearId, prevDay.date);
+  const now = Date.now();
 
   return {
     milkPurchaseLitres: prevDay.milkPurchaseLitres,
@@ -410,6 +603,14 @@ export async function copyPreviousDayData(
     unionSalesAmount: prevDay.unionSalesAmount,
     freeGiftLitres: prevDay.freeGiftLitres,
     freeGiftAmount: prevDay.freeGiftAmount,
+    extraMilkPurchases: (prevDay.extraMilkPurchases || []).map((item, i) => ({
+      ...item,
+      id: `mp_${now}_${i}`,
+    })),
+    extraMilkSales: (prevDay.extraMilkSales || []).map((item, i) => ({
+      ...item,
+      id: `ms_${now}_${i}`,
+    })),
     headAmounts: prevHeads,
   };
 }
@@ -418,10 +619,16 @@ export async function copyPreviousDayData(
  * Generate full Annual Report Data
  */
 export async function getAnnualReportData(financialYearId: number): Promise<AnnualReportData> {
+  await repairFinancialYearBalances(financialYearId);
+
   const fy = await db.financialYears.get(financialYearId);
   if (!fy) {
     throw new Error('Financial Year not found');
   }
+
+  const society = fy.societyId
+    ? await db.societySettings.get(fy.societyId)
+    : await db.societySettings.toCollection().first();
 
   const days = await db.dayEntries
     .where('financialYearId')
@@ -456,14 +663,15 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
     else if (d.status === 'needs_review') needsReviewDays++;
     else notStartedDays++;
 
-    totalMilkPurchaseLitres += d.milkPurchaseLitres || 0;
-    totalMilkPurchaseAmount = totalMilkPurchaseAmount.add(d.milkPurchaseAmount || 0);
+    const mTotals = getMilkTotals(d);
+    totalMilkPurchaseLitres += mTotals.purchaseLitres;
+    totalMilkPurchaseAmount = totalMilkPurchaseAmount.add(mTotals.purchaseAmount);
 
-    totalLocalSalesLitres += d.localSalesLitres || 0;
-    totalLocalSalesAmount = totalLocalSalesAmount.add(d.localSalesAmount || 0);
+    totalLocalSalesLitres += mTotals.localSalesLitres;
+    totalLocalSalesAmount = totalLocalSalesAmount.add(mTotals.localSalesAmount);
 
-    totalUnionSalesLitres += d.unionSalesLitres || 0;
-    totalUnionSalesAmount = totalUnionSalesAmount.add(d.unionSalesAmount || 0);
+    totalUnionSalesLitres += mTotals.unionSalesLitres;
+    totalUnionSalesAmount = totalUnionSalesAmount.add(mTotals.unionSalesAmount);
 
     totalFreeGiftLitres += d.freeGiftLitres || 0;
     totalFreeGiftAmount = totalFreeGiftAmount.add(d.freeGiftAmount || 0);
@@ -572,12 +780,13 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
 
     for (const d of mDays) {
       if (d.status === 'completed') completedCount++;
-      mMilkPurchaseLitres += d.milkPurchaseLitres || 0;
-      mMilkPurchaseAmount = mMilkPurchaseAmount.add(d.milkPurchaseAmount || 0);
-      mLocalSalesLitres += d.localSalesLitres || 0;
-      mLocalSalesAmount = mLocalSalesAmount.add(d.localSalesAmount || 0);
-      mUnionSalesLitres += d.unionSalesLitres || 0;
-      mUnionSalesAmount = mUnionSalesAmount.add(d.unionSalesAmount || 0);
+      const mTotals = getMilkTotals(d);
+      mMilkPurchaseLitres += mTotals.purchaseLitres;
+      mMilkPurchaseAmount = mMilkPurchaseAmount.add(mTotals.purchaseAmount);
+      mLocalSalesLitres += mTotals.localSalesLitres;
+      mLocalSalesAmount = mLocalSalesAmount.add(mTotals.localSalesAmount);
+      mUnionSalesLitres += mTotals.unionSalesLitres;
+      mUnionSalesAmount = mUnionSalesAmount.add(mTotals.unionSalesAmount);
       mCredit = mCredit.add(d.totalCredit || 0);
       mDebit = mDebit.add(d.totalDebit || 0);
     }
@@ -607,6 +816,7 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
 
   return {
     financialYear: fy,
+    society,
     totalDays: days.length,
     completedDays,
     draftDays,

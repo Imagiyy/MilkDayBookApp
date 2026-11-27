@@ -42,6 +42,14 @@ export interface DayHeadAmount {
   description?: string;
 }
 
+export interface MilkExtraEntry {
+  id: string;
+  label: string;
+  litres: number;
+  amount: number;
+  category?: 'purchase' | 'local_sale' | 'union_sale';
+}
+
 export interface DayEntry {
   id?: number;
   societyId?: number;
@@ -60,6 +68,8 @@ export interface DayEntry {
   freeGiftLitres: number;
   freeGiftAmount: number;
   freeGiftRemarks?: string;
+  extraMilkPurchases?: MilkExtraEntry[];
+  extraMilkSales?: MilkExtraEntry[];
 
   // Head Totals
   totalCredit: number;
@@ -124,6 +134,7 @@ export interface HeadSummary {
 
 export interface AnnualReportData {
   financialYear: FinancialYear;
+  society?: SocietySettings;
   totalDays: number;
   completedDays: number;
   draftDays: number;

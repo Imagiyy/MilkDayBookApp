@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { db } from '../data/db';
+import { db, repairFinancialYearBalances } from '../data/db';
 import { DayEntry, EntryStatus } from '../types';
 import { formatCurrency } from '../utils/decimal';
 import { formatDateDisplay, getTodayString } from '../utils/dateUtils';
@@ -36,6 +36,7 @@ export const CalendarScreen: React.FC = () => {
       if (!currentFinancialYear?.id) return;
       setLoading(true);
       try {
+        await repairFinancialYearBalances(currentFinancialYear.id);
         const loaded = await db.dayEntries
           .where('financialYearId')
           .equals(currentFinancialYear.id)

@@ -1,379 +1,1003 @@
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import html2canvas from 'html2canvas';
 import { AnnualReportData, DayEntry, SocietySettings } from '../types';
-import { formatCurrency, formatLitres } from './decimal';
-import { formatDateDisplay } from './dateUtils';
+import { formatCurrency, formatLitres, Decimal } from './decimal';
+import { getMilkTotals } from '../data/db';
+import maruthamRegularDataUrl from '../assets/fonts/TAU-Marutham.ttf?inline';
+import maruthamBoldDataUrl from '../assets/fonts/TAU-Marutham-Bold.ttf?inline';
+
+const PAGE_WIDTH_PX = 794; // 210mm @ 96dpi
+const PAGE_HEIGHT_PX = 1123; // 297mm @ 96dpi
+const PDF_FONT_STACK = "'TAU-Marutham-PDF', 'TAU-Marutham', 'Inter', 'Noto Sans Tamil', sans-serif";
+
+let fontsLoadedPromise: Promise<void> | null = null;
 
 /**
- * Generate PDF for Daily Day Book
+ * Ensure official Tamil Virtual Academy TAU-Marutham Unicode TTF (Regular & Bold)
+ * is injected and loaded in document.fonts for pixel-accurate HarfBuzz Tamil shaping.
  */
-export function generateDailyDayBookPdf(
+export async function ensureMaruthamPdfFonts(): Promise<void> {
+  if (typeof document === 'undefined') return;
+  if (fontsLoadedPromise) return fontsLoadedPromise;
+
+  fontsLoadedPromise = (async () => {
+    const styleId = 'marutham-pdf-font-style';
+    if (!document.getElementById(styleId)) {
+      const style = document.createElement('style');
+      style.id = styleId;
+      style.textContent = `
+        @font-face {
+          font-family: 'TAU-Marutham-PDF';
+          src: url('${maruthamRegularDataUrl}') format('truetype');
+          font-weight: 400;
+          font-style: normal;
+          unicode-range: U+0B80-0BFF, U+200C-200D, U+25CC, U+0020-007E;
+        }
+        @font-face {
+          font-family: 'TAU-Marutham-PDF';
+          src: url('${maruthamBoldDataUrl}') format('truetype');
+          font-weight: 700;
+          font-style: normal;
+          unicode-range: U+0B80-0BFF, U+200C-200D, U+25CC, U+0020-007E;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    try {
+      if (typeof FontFace !== 'undefined' && document.fonts) {
+        const regFace = new FontFace('TAU-Marutham-PDF', `url(${maruthamRegularDataUrl})`, {
+          weight: '400',
+          style: 'normal',
+          unicodeRange: 'U+0B80-0BFF, U+200C-200D, U+25CC, U+0020-007E',
+        });
+        const boldFace = new FontFace('TAU-Marutham-PDF', `url(${maruthamBoldDataUrl})`, {
+          weight: '700',
+          style: 'normal',
+          unicodeRange: 'U+0B80-0BFF, U+200C-200D, U+25CC, U+0020-007E',
+        });
+        await Promise.all([regFace.load(), boldFace.load()]);
+        document.fonts.add(regFace);
+        document.fonts.add(boldFace);
+        await document.fonts.ready;
+      }
+    } catch (err) {
+      console.warn('TAU-Marutham FontFace API fallback to @font-face style:', err);
+    }
+  })();
+
+  return fontsLoadedPromise;
+}
+
+function escapeHtml(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+interface TableColumn {
+  label: string;
+  widthPct: number;
+  align?: 'left' | 'center' | 'right';
+}
+
+interface PaginatedPage {
+  root: HTMLDivElement;
+  body: HTMLDivElement;
+  footerPageEl: HTMLSpanElement;
+}
+
+/**
+ * DOM-measured bordered A4 document builder.
+ * Every element is strictly measured within an outer bordered A4 frame so text, tables,
+ * and signatures never overflow or get clipped across page breaks.
+ */
+class BorderedA4DocumentBuilder {
+  private sandbox: HTMLDivElement;
+  private pages: PaginatedPage[] = [];
+  private headerHtml: string;
+  private footerLeftText: string;
+  private generatedText: string;
+  private currentPage!: PaginatedPage;
+
+  constructor(headerHtml: string, footerLeftText: string, lang: 'ta' | 'en') {
+    this.headerHtml = headerHtml;
+    this.footerLeftText = footerLeftText;
+    const nowStr = new Date().toLocaleDateString(lang === 'ta' ? 'en-IN' : 'en-GB');
+    this.generatedText = lang === 'ta' ? `உருவாக்கப்பட்ட தேதி: ${nowStr}` : `Generated: ${nowStr}`;
+
+    this.sandbox = document.createElement('div');
+    this.sandbox.style.cssText = `
+      position: fixed;
+      left: -20000px;
+      top: 0;
+      width: ${PAGE_WIDTH_PX}px;
+      background: #ffffff;
+      font-family: ${PDF_FONT_STACK};
+      color: #0f172a;
+      z-index: -1;
+      pointer-events: none;
+    `;
+    document.body.appendChild(this.sandbox);
+    this.startNewPage();
+  }
+
+  private startNewPage(): PaginatedPage {
+    const root = document.createElement('div');
+    root.style.cssText = `
+      width: ${PAGE_WIDTH_PX}px;
+      height: ${PAGE_HEIGHT_PX}px;
+      padding: 24px;
+      box-sizing: border-box;
+      background: #ffffff;
+      font-family: ${PDF_FONT_STACK};
+      color: #0f172a;
+    `;
+
+    const frame = document.createElement('div');
+    frame.style.cssText = `
+      width: 100%;
+      height: 100%;
+      border: 1.5px solid #15803d;
+      border-radius: 4px;
+      padding: 14px 16px 10px 16px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+      overflow: hidden;
+    `;
+
+    const header = document.createElement('div');
+    header.style.cssText = `
+      flex-shrink: 0;
+      border-bottom: 1.5px solid #15803d;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+    `;
+    header.innerHTML = this.headerHtml;
+
+    const body = document.createElement('div');
+    body.style.cssText = `
+      flex: 1 1 0%;
+      min-height: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    `;
+
+    const footer = document.createElement('div');
+    footer.style.cssText = `
+      flex-shrink: 0;
+      border-top: 1px solid #cbd5e1;
+      padding-top: 6px;
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 9px;
+      line-height: 1.3;
+      color: #475569;
+    `;
+
+    const footerLeft = document.createElement('span');
+    footerLeft.textContent = this.footerLeftText;
+
+    const footerRight = document.createElement('span');
+    const footerPageEl = document.createElement('span');
+    footerRight.innerHTML = `${escapeHtml(this.generatedText)} &nbsp;|&nbsp; `;
+    footerRight.appendChild(footerPageEl);
+
+    footer.append(footerLeft, footerRight);
+    frame.append(header, body, footer);
+    root.appendChild(frame);
+    this.sandbox.appendChild(root);
+
+    const page: PaginatedPage = { root, body, footerPageEl };
+    this.pages.push(page);
+    this.currentPage = page;
+    return page;
+  }
+
+  private fitsCurrentPage(): boolean {
+    const body = this.currentPage.body;
+    // Allow 1px subpixel tolerance cleanly inside bordered box
+    return body.scrollHeight <= body.clientHeight + 1;
+  }
+
+  addHtmlBlock(html: string): void {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = html;
+    const node = wrapper.firstElementChild as HTMLElement | null;
+    if (!node) return;
+
+    this.currentPage.body.appendChild(node);
+    if (!this.fitsCurrentPage() && this.currentPage.body.children.length > 1) {
+      this.currentPage.body.removeChild(node);
+      this.startNewPage();
+      this.currentPage.body.appendChild(node);
+    }
+  }
+
+  private createTableScaffold(
+    sectionTitle: string | null,
+    sectionColor: string,
+    columns: TableColumn[],
+    headerBg: string
+  ): { container: HTMLDivElement; tbody: HTMLTableSectionElement; table: HTMLTableElement } {
+    const container = document.createElement('div');
+    container.style.cssText = 'margin-bottom: 10px; width: 100%; box-sizing: border-box;';
+
+    if (sectionTitle) {
+      const h = document.createElement('div');
+      h.style.cssText = `
+        font-size: 11.5px;
+        font-weight: 700;
+        color: ${sectionColor};
+        margin-bottom: 6px;
+        line-height: 1.5;
+      `;
+      h.textContent = sectionTitle;
+      container.appendChild(h);
+    }
+
+    const table = document.createElement('table');
+    table.style.cssText = `
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 9.5px;
+      line-height: 1.45;
+      border: 1px solid #94a3b8;
+    `;
+
+    const colgroup = document.createElement('colgroup');
+    columns.forEach(c => {
+      const col = document.createElement('col');
+      col.style.width = `${c.widthPct}%`;
+      colgroup.appendChild(col);
+    });
+    table.appendChild(colgroup);
+
+    const thead = document.createElement('thead');
+    const tr = document.createElement('tr');
+    columns.forEach(c => {
+      const th = document.createElement('th');
+      th.style.cssText = `
+        background-color: ${headerBg};
+        color: #ffffff;
+        font-weight: 700;
+        border: 1px solid #94a3b8;
+        padding: 3px 7px 6px 7px;
+        text-align: ${c.align || 'left'};
+        word-wrap: break-word;
+        overflow-wrap: break-word;
+        vertical-align: middle;
+        line-height: 1.35;
+      `;
+      th.textContent = c.label;
+      tr.appendChild(th);
+    });
+    thead.appendChild(tr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    table.appendChild(tbody);
+    container.appendChild(table);
+
+    return { container, tbody, table };
+  }
+
+  private buildRowElement(
+    cells: string[],
+    columns: TableColumn[],
+    options?: { bg?: string; color?: string; bold?: boolean }
+  ): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    const bg = options?.bg || '#ffffff';
+    const color = options?.color || '#0f172a';
+    const weight = options?.bold ? '700' : '400';
+    tr.style.cssText = `background: ${bg}; color: ${color}; font-weight: ${weight};`;
+
+    cells.forEach((cellHtml, idx) => {
+      const col = columns[idx];
+      const td = document.createElement('td');
+      const isRight = col?.align === 'right';
+      td.style.cssText = `
+        background-color: ${bg};
+        color: ${color};
+        font-weight: ${weight};
+        border: 1px solid #cbd5e1;
+        padding: 3px 7px 6px 7px;
+        text-align: ${col?.align || 'left'};
+        vertical-align: middle;
+        word-wrap: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.35;
+        ${isRight ? 'font-variant-numeric: tabular-nums; white-space: nowrap;' : ''}
+      `;
+      td.innerHTML = cellHtml;
+      tr.appendChild(td);
+    });
+    return tr;
+  }
+
+  addPaginatedTable(opts: {
+    title: string;
+    continuedTitle?: string;
+    titleColor: string;
+    headerBg: string;
+    columns: TableColumn[];
+    rows: { cells: string[]; bg?: string; color?: string; bold?: boolean }[];
+    footerRow?: { cells: string[]; bg: string; color: string };
+  }): void {
+    let scaffold = this.createTableScaffold(opts.title, opts.titleColor, opts.columns, opts.headerBg);
+    this.currentPage.body.appendChild(scaffold.container);
+
+    // Ensure at least table title + header + first row fit on current page
+    const firstRowData = opts.rows[0];
+    if (firstRowData) {
+      const firstTr = this.buildRowElement(firstRowData.cells, opts.columns, firstRowData);
+      scaffold.tbody.appendChild(firstTr);
+      if (!this.fitsCurrentPage() && this.currentPage.body.children.length > 1) {
+        this.currentPage.body.removeChild(scaffold.container);
+        this.startNewPage();
+        scaffold = this.createTableScaffold(opts.title, opts.titleColor, opts.columns, opts.headerBg);
+        this.currentPage.body.appendChild(scaffold.container);
+        scaffold.tbody.appendChild(firstTr);
+      }
+    }
+
+    for (let i = 1; i < opts.rows.length; i++) {
+      const row = opts.rows[i];
+      const tr = this.buildRowElement(row.cells, opts.columns, row);
+      scaffold.tbody.appendChild(tr);
+
+      if (!this.fitsCurrentPage()) {
+        scaffold.tbody.removeChild(tr);
+        this.startNewPage();
+        scaffold = this.createTableScaffold(
+          opts.continuedTitle || `${opts.title} (cont.)`,
+          opts.titleColor,
+          opts.columns,
+          opts.headerBg
+        );
+        this.currentPage.body.appendChild(scaffold.container);
+        scaffold.tbody.appendChild(tr);
+      }
+    }
+
+    if (opts.footerRow) {
+      const footTr = this.buildRowElement(opts.footerRow.cells, opts.columns, {
+        bg: opts.footerRow.bg,
+        color: opts.footerRow.color,
+        bold: true,
+      });
+      scaffold.tbody.appendChild(footTr);
+      if (!this.fitsCurrentPage()) {
+        scaffold.tbody.removeChild(footTr);
+        this.startNewPage();
+        scaffold = this.createTableScaffold(
+          opts.continuedTitle || `${opts.title} (cont.)`,
+          opts.titleColor,
+          opts.columns,
+          opts.headerBg
+        );
+        this.currentPage.body.appendChild(scaffold.container);
+        scaffold.tbody.appendChild(footTr);
+      }
+    }
+  }
+
+  async savePdf(fileName: string): Promise<void> {
+    try {
+      const total = this.pages.length;
+      this.pages.forEach((p, idx) => {
+        p.footerPageEl.textContent = `Page ${idx + 1} / ${total}`;
+      });
+
+      const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
+
+      for (let i = 0; i < this.pages.length; i++) {
+        if (i > 0) doc.addPage();
+        const canvas = await html2canvas(this.pages[i].root, {
+          scale: 2.2,
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: '#ffffff',
+          width: PAGE_WIDTH_PX,
+          height: PAGE_HEIGHT_PX,
+          logging: false,
+        });
+        const imgData = canvas.toDataURL('image/png');
+        doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+      }
+
+      doc.save(fileName);
+    } finally {
+      if (this.sandbox.parentNode) {
+        this.sandbox.parentNode.removeChild(this.sandbox);
+      }
+    }
+  }
+}
+
+function buildSocietyHeaderHtml(
+  society: SocietySettings | undefined,
+  documentTitle: string,
+  subBadge: string,
+  lang: 'ta' | 'en'
+): string {
+  const nameTa = society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்';
+  const nameEn = society?.societyNameEn || 'Milk Producers Cooperative Society';
+  const primaryTitle = lang === 'ta' ? nameTa : nameEn;
+  const secondaryTitle = lang === 'ta' ? nameEn : nameTa;
+  const regNo = society?.registrationNumber || 'N/A';
+  const addr = lang === 'ta' ? (society?.addressTa || society?.addressEn || '') : (society?.addressEn || society?.addressTa || '');
+
+  return `
+    <div style="text-align: center;">
+      <div style="font-size: 15px; font-weight: 700; color: #15803d; line-height: 1.45;">
+        ${escapeHtml(primaryTitle)}
+      </div>
+      ${secondaryTitle && secondaryTitle !== primaryTitle ? `
+        <div style="font-size: 10px; font-weight: 700; color: #334155; line-height: 1.35;">
+          ${escapeHtml(secondaryTitle)}
+        </div>
+      ` : ''}
+      <div style="font-size: 9px; color: #475569; margin-top: 2px; line-height: 1.35;">
+        ${lang === 'ta' ? 'பதிவு எண்' : 'Reg No'}: <strong>${escapeHtml(regNo)}</strong>${addr ? ` &nbsp;|&nbsp; ${escapeHtml(addr)}` : ''}
+      </div>
+      <div style="margin-top: 6px; padding: 3px 10px 6px 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 3px; display: flex; align-items: center; justify-content: space-between;">
+        <span style="font-size: 11px; font-weight: 700; color: #14532d; line-height: 1.5;">
+          ${escapeHtml(documentTitle)}
+        </span>
+        <span style="font-size: 9.5px; font-weight: 700; color: #166534; font-variant-numeric: tabular-nums; line-height: 1.5;">
+          ${escapeHtml(subBadge)}
+        </span>
+      </div>
+    </div>
+  `;
+}
+
+function buildSignaturesBlockHtml(society: SocietySettings | undefined, lang: 'ta' | 'en'): string {
+  const secName = society?.secretaryName ? `(${escapeHtml(society.secretaryName)})` : '';
+  const presName = society?.presidentName ? `(${escapeHtml(society.presidentName)})` : '';
+
+  return `
+    <div style="margin-top: 16px; padding-top: 28px; padding-bottom: 6px; border-top: 1px dashed #cbd5e1; width: 100%; box-sizing: border-box;">
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; font-size: 9.5px; color: #0f172a; padding: 0 12px;">
+        <div style="text-align: center; width: 30%;">
+          <div style="border-top: 1px solid #64748b; padding-top: 4px; font-weight: 700;">
+            ${lang === 'ta' ? 'எழுதியவர் / கிளர்க்' : 'Prepared By / Clerk'}
+          </div>
+        </div>
+        <div style="text-align: center; width: 30%;">
+          <div style="border-top: 1px solid #64748b; padding-top: 4px; font-weight: 700;">
+            ${lang === 'ta' ? 'செயலாளர்' : 'Secretary'}
+          </div>
+          ${secName ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${secName}</div>` : ''}
+        </div>
+        <div style="text-align: center; width: 30%;">
+          <div style="border-top: 1px solid #64748b; padding-top: 4px; font-weight: 700;">
+            ${lang === 'ta' ? 'தலைவர்' : 'President'}
+          </div>
+          ${presName ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${presName}</div>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Generate PDF for Daily Day Book with official TAU-Marutham Unicode Tamil font
+ * and strict bordered alignment across pages.
+ */
+export async function generateDailyDayBookPdf(
   entry: DayEntry,
   headAmounts: Record<string, { amount: number; description?: string }>,
   society: SocietySettings,
   creditHeadsList: { code: string; nameEn: string; nameTa: string }[],
   debitHeadsList: { code: string; nameEn: string; nameTa: string }[],
   lang: 'ta' | 'en' = 'en'
-) {
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
+): Promise<void> {
+  await ensureMaruthamPdfFonts();
 
-  // Header
-  doc.setFontSize(14);
-  doc.setTextColor(21, 128, 61); // emerald green
-  const title = lang === 'ta' ? society.societyNameTa || society.societyNameEn : society.societyNameEn;
-  doc.text(title, 105, 15, { align: 'center' });
+  const sheetTitle = lang === 'ta'
+    ? `தினசரி குறிப்பேடு (DAY BOOK) — ${entry.date}`
+    : `DAILY DAY BOOK SHEET — ${entry.date}`;
+  const subBadge = `${lang === 'ta' ? 'நாள்' : 'Day'} #${entry.dayNumber}  |  ${entry.status.toUpperCase()}`;
 
-  doc.setFontSize(10);
-  doc.setTextColor(70, 70, 70);
-  const sub = `Reg No: ${society.registrationNumber || 'N/A'} | ${society.addressEn || ''}`;
-  doc.text(sub, 105, 21, { align: 'center' });
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(society, sheetTitle, subBadge, lang),
+    `${lang === 'ta' ? society.societyNameTa : society.societyNameEn}  •  ${entry.date}`,
+    lang
+  );
 
-  doc.setFontSize(12);
-  doc.setTextColor(0, 0, 0);
-  const sheetTitle = lang === 'ta' 
-    ? `தினசரி குறிப்பேடு (DAY BOOK) - ${entry.date}` 
-    : `DAILY DAY BOOK - ${entry.date}`;
-  doc.text(sheetTitle, 105, 29, { align: 'center' });
-
-  // Opening Balance Box
-  autoTable(doc, {
-    startY: 33,
-    theme: 'grid',
-    head: [[
-      lang === 'ta' ? 'தொடக்க இருப்பு (Opening Balance)' : 'Opening Balance',
-      lang === 'ta' ? 'இறுதி இருப்பு (Closing Balance)' : 'Closing Balance',
-      lang === 'ta' ? 'நிலை (Status)' : 'Status',
-    ]],
-    body: [[
-      formatCurrency(entry.openingBalance),
-      formatCurrency(entry.closingBalance),
-      entry.status.toUpperCase(),
-    ]],
-    headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold' },
-    styles: { halign: 'center', fontSize: 10 },
-  });
-
-  // Milk Transaction Table
-  const milkStartY = (doc as any).lastAutoTable.finalY + 4;
-  doc.setFontSize(11);
-  doc.setTextColor(21, 128, 61);
-  doc.text(lang === 'ta' ? 'பால் கொடுக்கல் வாங்கல் விவரம் (Milk Summary)' : 'Milk Transactions', 14, milkStartY + 4);
-
-  autoTable(doc, {
-    startY: milkStartY + 6,
-    theme: 'grid',
-    head: [[
-      lang === 'ta' ? 'பிரிவு (Particulars)' : 'Particulars',
-      lang === 'ta' ? 'அளவு (Litres)' : 'Litres',
-      lang === 'ta' ? 'தொகை (Amount)' : 'Amount',
-    ]],
-    body: [
-      [
-        lang === 'ta' ? 'பால் கொள்முதல் (Purchase)' : 'Milk Purchase',
-        formatLitres(entry.milkPurchaseLitres),
-        formatCurrency(entry.milkPurchaseAmount),
-      ],
-      [
-        lang === 'ta' ? 'உள்ளூர் விற்பனை (Local Sales)' : 'Local Sales',
-        formatLitres(entry.localSalesLitres),
-        formatCurrency(entry.localSalesAmount),
-      ],
-      [
-        lang === 'ta' ? 'ஒன்றிய விற்பனை (Union Sales)' : 'Union Sales',
-        formatLitres(entry.unionSalesLitres),
-        formatCurrency(entry.unionSalesAmount),
-      ],
-      [
-        lang === 'ta' ? 'இலவச பால் பரிசு (Staff Free Gift)' : 'Employee Free Gift',
-        formatLitres(entry.freeGiftLitres),
-        formatCurrency(entry.freeGiftAmount),
-      ],
+  // 1. Cash Summary Bar Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'ரொக்க இருப்புச் சுருக்கம் (Cash Balance Summary)' : 'Cash Balance Summary',
+    titleColor: '#0f172a',
+    headerBg: '#1e293b',
+    columns: [
+      { label: lang === 'ta' ? 'தொடக்க இருப்பு' : 'Opening Balance', widthPct: 26, align: 'right' },
+      { label: lang === 'ta' ? 'மொத்த வரவு (+)' : 'Total Credit (+)', widthPct: 25, align: 'right' },
+      { label: lang === 'ta' ? 'மொத்த செலவு (-)' : 'Total Debit (-)', widthPct: 25, align: 'right' },
+      { label: lang === 'ta' ? 'இறுதி இருப்பு' : 'Closing Balance', widthPct: 24, align: 'right' },
     ],
-    headStyles: { fillColor: [22, 163, 74], textColor: [255, 255, 255] },
-    styles: { fontSize: 9 },
-    columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'right' }, 2: { halign: 'right' } },
+    rows: [
+      {
+        cells: [
+          escapeHtml(formatCurrency(entry.openingBalance)),
+          escapeHtml(formatCurrency(entry.totalCredit)),
+          escapeHtml(formatCurrency(entry.totalDebit)),
+          escapeHtml(formatCurrency(entry.closingBalance)),
+        ],
+        bg: '#f8fafc',
+        bold: true,
+      },
+    ],
   });
 
-  // Credit & Debit Heads Side-by-Side or Sequential
-  const headsStartY = (doc as any).lastAutoTable.finalY + 5;
+  // 2. Milk Transactions Table (including extra manual Purchase & Sales rows)
+  const mTotals = getMilkTotals(entry);
+  const milkRows: { cells: string[]; bg?: string; color?: string; bold?: boolean }[] = [
+    {
+      cells: [
+        escapeHtml(lang === 'ta' ? 'பால் கொள்முதல் (முதன்மை)' : 'Milk Purchase (Primary)'),
+        escapeHtml(formatLitres(entry.milkPurchaseLitres)),
+        escapeHtml(formatCurrency(entry.milkPurchaseAmount)),
+      ],
+    },
+    ...(entry.extraMilkPurchases || []).map((p, idx) => ({
+      cells: [
+        escapeHtml(
+          p.label
+            ? `${lang === 'ta' ? 'பால் கொள்முதல்' : 'Milk Purchase'} — ${p.label}`
+            : `${lang === 'ta' ? 'கூடுதல் கொள்முதல்' : 'Additional Purchase'} #${idx + 2}`
+        ),
+        escapeHtml(formatLitres(p.litres || 0)),
+        escapeHtml(formatCurrency(p.amount || 0)),
+      ],
+      bg: '#ecfeff',
+    })),
+    ...((entry.extraMilkPurchases || []).length > 0
+      ? [
+          {
+            cells: [
+              escapeHtml(lang === 'ta' ? 'மொத்த பால் கொள்முதல்' : 'Total Milk Purchase'),
+              escapeHtml(formatLitres(mTotals.purchaseLitres)),
+              escapeHtml(formatCurrency(mTotals.purchaseAmount)),
+            ],
+            bg: '#cffafe',
+            color: '#164e63',
+            bold: true,
+          },
+        ]
+      : []),
+    {
+      cells: [
+        escapeHtml(lang === 'ta' ? 'உள்ளூர் விற்பனை (Local Sales → C01)' : 'Local Sales (→ C01)'),
+        escapeHtml(formatLitres(entry.localSalesLitres)),
+        escapeHtml(formatCurrency(entry.localSalesAmount)),
+      ],
+    },
+    {
+      cells: [
+        escapeHtml(lang === 'ta' ? 'ஒன்றிய விற்பனை (ஆவின்)' : 'Union Sales (Aavin)'),
+        escapeHtml(formatLitres(entry.unionSalesLitres)),
+        escapeHtml(formatCurrency(entry.unionSalesAmount)),
+      ],
+    },
+    ...(entry.extraMilkSales || []).map((s, idx) => {
+      const catTag =
+        s.category === 'union_sale'
+          ? (lang === 'ta' ? 'ஒன்றியம்' : 'Union')
+          : (lang === 'ta' ? 'உள்ளூர் → C01' : 'Local → C01');
+      return {
+        cells: [
+          escapeHtml(
+            s.label
+              ? `${s.label} (${catTag})`
+              : `${lang === 'ta' ? 'கூடுதல் விற்பனை' : 'Additional Sale'} #${idx + 3} (${catTag})`
+          ),
+          escapeHtml(formatLitres(s.litres || 0)),
+          escapeHtml(formatCurrency(s.amount || 0)),
+        ],
+        bg: '#f0fdf4',
+      };
+    }),
+    ...((entry.extraMilkSales || []).length > 0
+      ? [
+          {
+            cells: [
+              escapeHtml(lang === 'ta' ? 'மொத்த பால் விற்பனை' : 'Total Milk Sales'),
+              escapeHtml(formatLitres(mTotals.localSalesLitres + mTotals.unionSalesLitres)),
+              escapeHtml(
+                formatCurrency(new Decimal(mTotals.localSalesAmount).add(mTotals.unionSalesAmount).toNumber())
+              ),
+            ],
+            bg: '#dcfce7',
+            color: '#14532d',
+            bold: true,
+          },
+        ]
+      : []),
+    {
+      cells: [
+        escapeHtml(
+          lang === 'ta'
+            ? `பணியாளர் இலவச பால்${entry.freeGiftRemarks ? ` (${entry.freeGiftRemarks})` : ''}`
+            : `Staff Free Gift${entry.freeGiftRemarks ? ` (${entry.freeGiftRemarks})` : ''}`
+        ),
+        escapeHtml(formatLitres(entry.freeGiftLitres)),
+        escapeHtml(formatCurrency(entry.freeGiftAmount)),
+      ],
+    },
+  ];
 
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'பால் கொடுக்கல் வாங்கல் விவரம் (Milk Transactions)' : 'Milk Transactions',
+    titleColor: '#0e7490',
+    headerBg: '#15803d',
+    columns: [
+      { label: lang === 'ta' ? 'பிரிவு (Particulars)' : 'Particulars', widthPct: 54, align: 'left' },
+      { label: lang === 'ta' ? 'அளவு (Litres)' : 'Litres', widthPct: 22, align: 'right' },
+      { label: lang === 'ta' ? 'தொகை (Amount)' : 'Amount', widthPct: 24, align: 'right' },
+    ],
+    rows: milkRows,
+  });
+
+  // 3. Credit Heads Table
   const creditRows = [
     ...creditHeadsList
       .filter(h => h.code !== 'C17' && (headAmounts[h.code]?.amount || 0) > 0)
-      .map(h => [
-        h.code,
-        lang === 'ta' ? h.nameTa : h.nameEn,
-        headAmounts[h.code]?.description || '',
-        formatCurrency(headAmounts[h.code]?.amount || 0),
-      ]),
+      .map((h, i) => ({
+        cells: [
+          escapeHtml(h.code),
+          escapeHtml(lang === 'ta' ? h.nameTa : h.nameEn),
+          escapeHtml(headAmounts[h.code]?.description || '-'),
+          escapeHtml(formatCurrency(headAmounts[h.code]?.amount || 0)),
+        ],
+        bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+      })),
     ...Object.entries(headAmounts)
       .filter(([code, val]) => (code === 'C17' || code.startsWith('C17_')) && (val.amount || 0) > 0)
-      .map(([code, val], idx) => [
-        idx === 0 ? 'C17' : `C17.${idx + 1}`,
-        val.description || (lang === 'ta' ? 'இதர வரவு' : 'Others-1'),
-        val.description || '',
-        formatCurrency(val.amount || 0),
-      ]),
+      .map(([_code, val], idx) => ({
+        cells: [
+          escapeHtml(idx === 0 ? 'C17' : `C17.${idx + 1}`),
+          escapeHtml(val.description || (lang === 'ta' ? 'இதர வரவு' : 'Others-1')),
+          escapeHtml(lang === 'ta' ? 'இதர வரவு' : 'Custom Head'),
+          escapeHtml(formatCurrency(val.amount || 0)),
+        ],
+        bg: '#f0fdf4',
+      })),
   ];
 
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'வரவு இனங்கள் (Credit Receipts)' : 'Credit Receipts',
+    titleColor: '#15803d',
+    headerBg: '#16a34a',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 10, align: 'center' },
+      { label: lang === 'ta' ? 'வரவு தலைப்பு' : 'Credit Head', widthPct: 40, align: 'left' },
+      { label: lang === 'ta' ? 'விளக்கம்' : 'Description', widthPct: 30, align: 'left' },
+      { label: lang === 'ta' ? 'தொகை' : 'Amount', widthPct: 20, align: 'right' },
+    ],
+    rows:
+      creditRows.length > 0
+        ? creditRows
+        : [
+            {
+              cells: ['-', escapeHtml(lang === 'ta' ? 'வரவு பதிவுகள் இல்லை' : 'No credit transactions'), '-', escapeHtml(formatCurrency(0))],
+            },
+          ],
+    footerRow: {
+      cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த வரவு (Total Credit)' : 'Total Credit'), '', escapeHtml(formatCurrency(entry.totalCredit))],
+      bg: '#dcfce7',
+      color: '#14532d',
+    },
+  });
+
+  // 4. Debit Heads Table
   const debitRows = [
     ...debitHeadsList
       .filter(h => h.code !== 'D29' && (headAmounts[h.code]?.amount || 0) > 0)
-      .map(h => [
-        h.code,
-        lang === 'ta' ? h.nameTa : h.nameEn,
-        headAmounts[h.code]?.description || '',
-        formatCurrency(headAmounts[h.code]?.amount || 0),
-      ]),
+      .map((h, i) => ({
+        cells: [
+          escapeHtml(h.code),
+          escapeHtml(lang === 'ta' ? h.nameTa : h.nameEn),
+          escapeHtml(headAmounts[h.code]?.description || '-'),
+          escapeHtml(formatCurrency(headAmounts[h.code]?.amount || 0)),
+        ],
+        bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+      })),
     ...Object.entries(headAmounts)
       .filter(([code, val]) => (code === 'D29' || code.startsWith('D29_')) && (val.amount || 0) > 0)
-      .map(([code, val], idx) => [
-        idx === 0 ? 'D29' : `D29.${idx + 1}`,
-        val.description || (lang === 'ta' ? 'இதர செலவுகள்' : 'Others'),
-        val.description || '',
-        formatCurrency(val.amount || 0),
-      ]),
+      .map(([_code, val], idx) => ({
+        cells: [
+          escapeHtml(idx === 0 ? 'D29' : `D29.${idx + 1}`),
+          escapeHtml(val.description || (lang === 'ta' ? 'இதர செலவுகள்' : 'Others')),
+          escapeHtml(lang === 'ta' ? 'இதர செலவு' : 'Custom Head'),
+          escapeHtml(formatCurrency(val.amount || 0)),
+        ],
+        bg: '#fef2f2',
+      })),
   ];
 
-  doc.setFontSize(11);
-  doc.setTextColor(21, 128, 61);
-  doc.text(lang === 'ta' ? 'வரவு இனங்கள் (Credit Receipts)' : 'Credit Receipts', 14, headsStartY + 4);
-
-  autoTable(doc, {
-    startY: headsStartY + 6,
-    theme: 'grid',
-    head: [[
-      'Code',
-      lang === 'ta' ? 'வரவு தலைப்பு' : 'Credit Head',
-      lang === 'ta' ? 'விளக்கம்' : 'Description',
-      lang === 'ta' ? 'தொகை' : 'Amount',
-    ]],
-    body: creditRows.length > 0 ? creditRows : [['-', 'No transactions', '', '₹ 0.00']],
-    foot: [[
-      '',
-      lang === 'ta' ? 'மொத்த வரவு (Total Credit)' : 'Total Credit',
-      '',
-      formatCurrency(entry.totalCredit),
-    ]],
-    headStyles: { fillColor: [34, 197, 94], textColor: [255, 255, 255] },
-    footStyles: { fillColor: [240, 253, 244], textColor: [21, 128, 61], fontStyle: 'bold' },
-    styles: { fontSize: 8 },
-    columnStyles: { 0: { cellWidth: 15 }, 1: { cellWidth: 60 }, 3: { halign: 'right' } },
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'செலவு இனங்கள் (Debit Payments)' : 'Debit Payments',
+    titleColor: '#b91c1c',
+    headerBg: '#dc2626',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 10, align: 'center' },
+      { label: lang === 'ta' ? 'செலவு தலைப்பு' : 'Debit Head', widthPct: 40, align: 'left' },
+      { label: lang === 'ta' ? 'விளக்கம்' : 'Description', widthPct: 30, align: 'left' },
+      { label: lang === 'ta' ? 'தொகை' : 'Amount', widthPct: 20, align: 'right' },
+    ],
+    rows:
+      debitRows.length > 0
+        ? debitRows
+        : [
+            {
+              cells: ['-', escapeHtml(lang === 'ta' ? 'செலவு பதிவுகள் இல்லை' : 'No debit transactions'), '-', escapeHtml(formatCurrency(0))],
+            },
+          ],
+    footerRow: {
+      cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த செலவு (Total Debit)' : 'Total Debit'), '', escapeHtml(formatCurrency(entry.totalDebit))],
+      bg: '#fee2e2',
+      color: '#7f1d1d',
+    },
   });
 
-  const debitsStartY = (doc as any).lastAutoTable.finalY + 5;
-  doc.setFontSize(11);
-  doc.setTextColor(185, 28, 28);
-  doc.text(lang === 'ta' ? 'செலவு இனங்கள் (Debit Payments)' : 'Debit Payments', 14, debitsStartY + 4);
+  // Remarks (if any)
+  if (entry.remarks && entry.remarks.trim().length > 0) {
+    builder.addHtmlBlock(`
+      <div style="margin-top: 6px; margin-bottom: 8px; padding: 7px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 9.5px; line-height: 1.45; color: #78350f;">
+        <strong>${lang === 'ta' ? 'குறிப்புகள்' : 'Remarks'}:</strong> ${escapeHtml(entry.remarks)}
+      </div>
+    `);
+  }
 
-  autoTable(doc, {
-    startY: debitsStartY + 6,
-    theme: 'grid',
-    head: [[
-      'Code',
-      lang === 'ta' ? 'செலவு தலைப்பு' : 'Debit Head',
-      lang === 'ta' ? 'விளக்கம்' : 'Description',
-      lang === 'ta' ? 'தொகை' : 'Amount',
-    ]],
-    body: debitRows.length > 0 ? debitRows : [['-', 'No transactions', '', '₹ 0.00']],
-    foot: [[
-      '',
-      lang === 'ta' ? 'மொத்த செலவு (Total Debit)' : 'Total Debit',
-      '',
-      formatCurrency(entry.totalDebit),
-    ]],
-    headStyles: { fillColor: [239, 68, 68], textColor: [255, 255, 255] },
-    footStyles: { fillColor: [254, 242, 242], textColor: [185, 28, 28], fontStyle: 'bold' },
-    styles: { fontSize: 8 },
-    columnStyles: { 0: { cellWidth: 15 }, 1: { cellWidth: 60 }, 3: { halign: 'right' } },
-  });
+  // Signatures kept strictly inside borders
+  builder.addHtmlBlock(buildSignaturesBlockHtml(society, lang));
 
-  // Signatures at bottom
-  const sigY = (doc as any).lastAutoTable.finalY + 18;
-  doc.setFontSize(9);
-  doc.setTextColor(0, 0, 0);
-  doc.text(lang === 'ta' ? 'எழுதியவர் / கிளர்க்' : 'Prepared By', 20, sigY);
-  doc.text(lang === 'ta' ? 'செயலாளர்' : 'Secretary', 105, sigY, { align: 'center' });
-  doc.text(lang === 'ta' ? 'தலைவர்' : 'President', 180, sigY, { align: 'right' });
-
-  doc.save(`DayBook_${entry.date}.pdf`);
+  await builder.savePdf(`DayBook_${entry.date}.pdf`);
 }
 
 /**
- * Generate PDF for Annual Report
+ * Generate PDF for Annual Report with official TAU-Marutham Unicode Tamil font
+ * and strict bordered alignment across pages.
  */
-export function generateAnnualReportPdf(
+export async function generateAnnualReportPdf(
   report: AnnualReportData,
   lang: 'ta' | 'en' = 'en'
-) {
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
+): Promise<void> {
+  await ensureMaruthamPdfFonts();
 
-  // Title
-  doc.setFontSize(13);
-  doc.setTextColor(0, 0, 0);
   const heading = lang === 'ta'
-    ? `ஆண்டு நாள் குறிப்பேடு அறிக்கை (ANNUAL DAY BOOK REPORT) : ${report.financialYear.name}`
-    : `ANNUAL DAY BOOK STATEMENT : ${report.financialYear.name}`;
-  doc.text(heading, 105, 14, { align: 'center' });
+    ? `ஆண்டு நாள் குறிப்பேடு அறிக்கை — நிதியாண்டு ${report.financialYear.name}`
+    : `ANNUAL DAY BOOK STATEMENT — FY ${report.financialYear.name}`;
+  const subBadge = `${report.financialYear.startDate} to ${report.financialYear.endDate}`;
 
-  // FY Summary Table
-  autoTable(doc, {
-    startY: 18,
-    theme: 'grid',
-    head: [[
-      lang === 'ta' ? 'விவரம் (Description)' : 'Item',
-      lang === 'ta' ? 'மதிப்பு / தொகை (Value)' : 'Value',
-    ]],
-    body: [
-      [
-        lang === 'ta' ? 'நிதியாண்டு கால அளவு' : 'Financial Year Period',
-        `${report.financialYear.startDate} to ${report.financialYear.endDate} (${report.totalDays} Days)`,
-      ],
-      [
-        lang === 'ta' ? 'ஏப்ரல் 1 தொடக்க இருப்பு' : 'Opening Balance (1 April)',
-        formatCurrency(report.openingBalanceOnApril1),
-      ],
-      [
-        lang === 'ta' ? 'ஆண்டு மொத்த வரவு (+)' : 'Annual Total Credit (+)',
-        formatCurrency(report.annualTotalCredit),
-      ],
-      [
-        lang === 'ta' ? 'ஆண்டு மொத்த செலவு (-)' : 'Annual Total Debit (-)',
-        formatCurrency(report.annualTotalDebit),
-      ],
-      [
-        lang === 'ta' ? 'மார்ச் 31 இறுதி இருப்பு' : 'Closing Balance (31 March)',
-        formatCurrency(report.closingBalanceOnMarch31),
-      ],
-      [
-        lang === 'ta' ? 'இருப்பு சமரசம் நிலை' : 'Reconciliation Status',
-        report.isReconciled ? 'BALANCED & RECONCILED' : `MISMATCH (${formatCurrency(report.reconciliationDifference)})`,
-      ],
+  const socName = lang === 'ta'
+    ? (report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்')
+    : (report.society?.societyNameEn || 'Milk Producers Cooperative Society');
+
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(report.society, heading, subBadge, lang),
+    `${socName}  •  FY ${report.financialYear.name}`,
+    lang
+  );
+
+  // 1. FY Summary & Reconciliation Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'நிதியாண்டு ரொக்க இருப்புச் சுருக்கம் (Financial Summary)' : 'Financial Year Cash Summary',
+    titleColor: '#15803d',
+    headerBg: '#15803d',
+    columns: [
+      { label: lang === 'ta' ? 'விவரம் (Particulars)' : 'Description', widthPct: 58, align: 'left' },
+      { label: lang === 'ta' ? 'மதிப்பு / தொகை (Value)' : 'Value / Amount', widthPct: 42, align: 'right' },
     ],
-    headStyles: { fillColor: [21, 128, 61], textColor: [255, 255, 255] },
-    styles: { fontSize: 9 },
-    columnStyles: { 0: { cellWidth: 100, fontStyle: 'bold' }, 1: { halign: 'right' } },
-  });
-
-  // Annual Milk Transaction Summary
-  const milkStartY = (doc as any).lastAutoTable.finalY + 6;
-  doc.setFontSize(11);
-  doc.setTextColor(21, 128, 61);
-  doc.text(lang === 'ta' ? 'ஆண்டு பால் கொடுக்கல் வாங்கல் சுருக்கம்' : 'Annual Milk Summary', 14, milkStartY + 2);
-
-  autoTable(doc, {
-    startY: milkStartY + 4,
-    theme: 'grid',
-    head: [[
-      lang === 'ta' ? 'பிரிவு' : 'Particulars',
-      lang === 'ta' ? 'மொத்த அளவு (Litres)' : 'Total Litres',
-      lang === 'ta' ? 'மொத்த மதிப்பு (Amount)' : 'Total Amount',
-    ]],
-    body: [
-      [
-        lang === 'ta' ? 'பால் கொள்முதல்' : 'Milk Purchase',
-        formatLitres(report.totalMilkPurchaseLitres),
-        formatCurrency(report.totalMilkPurchaseAmount),
-      ],
-      [
-        lang === 'ta' ? 'உள்ளூர் பால் விற்பனை' : 'Local Sales',
-        formatLitres(report.totalLocalSalesLitres),
-        formatCurrency(report.totalLocalSalesAmount),
-      ],
-      [
-        lang === 'ta' ? 'ஒன்றிய விற்பனை (ஆவின்)' : 'Union Sales',
-        formatLitres(report.totalUnionSalesLitres),
-        formatCurrency(report.totalUnionSalesAmount),
-      ],
-      [
-        lang === 'ta' ? 'பணியாளர் இலவச பால்' : 'Employee Free Gift',
-        formatLitres(report.totalFreeGiftLitres),
-        formatCurrency(report.totalFreeGiftAmount),
-      ],
+    rows: [
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'நிதியாண்டு கால அளவு' : 'Financial Year Period'),
+          escapeHtml(`${report.financialYear.startDate} to ${report.financialYear.endDate} (${report.totalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'ஏப்ரல் 1 தொடக்க இருப்பு' : 'Opening Balance (1 April)'),
+          escapeHtml(formatCurrency(report.openingBalanceOnApril1)),
+        ],
+        bg: '#f8fafc',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'ஆண்டு மொத்த வரவு (+)' : 'Annual Total Credit (+)'),
+          escapeHtml(formatCurrency(report.annualTotalCredit)),
+        ],
+        color: '#15803d',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'ஆண்டு மொத்த செலவு (-)' : 'Annual Total Debit (-)'),
+          escapeHtml(formatCurrency(report.annualTotalDebit)),
+        ],
+        bg: '#f8fafc',
+        color: '#b91c1c',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'மார்ச் 31 இறுதி இருப்பு (கணக்கிடப்பட்ட இறுதி இருப்பு)' : 'Closing Balance (31 March)'),
+          escapeHtml(formatCurrency(report.closingBalanceOnMarch31)),
+        ],
+        bg: '#f0fdf4',
+        color: '#14532d',
+        bold: true,
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'இருப்பு சமரசம் நிலை' : 'Reconciliation Status'),
+          escapeHtml(
+            report.isReconciled
+              ? (lang === 'ta' ? 'சரிபார்க்கப்பட்டது (BALANCED)' : 'BALANCED & RECONCILED')
+              : `MISMATCH (${formatCurrency(report.reconciliationDifference)})`
+          ),
+        ],
+        color: report.isReconciled ? '#15803d' : '#b91c1c',
+        bold: true,
+      },
     ],
-    headStyles: { fillColor: [34, 197, 94], textColor: [255, 255, 255] },
-    styles: { fontSize: 8 },
-    columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
   });
 
-  // Credit Heads Table
-  doc.addPage();
-  doc.setFontSize(12);
-  doc.setTextColor(21, 128, 61);
-  doc.text(lang === 'ta' ? 'ஆண்டு வரவு இனங்கள் முழு விவரம் (Credit Heads Summary)' : 'Annual Credit Heads Summary', 14, 15);
-
-  const creditRows = report.creditSummaries.map(s => [
-    s.head.code,
-    lang === 'ta' ? s.head.nameTa : s.head.nameEn,
-    String(s.entriesCount),
-    formatCurrency(s.annualTotal),
-  ]);
-
-  autoTable(doc, {
-    startY: 18,
-    theme: 'grid',
-    head: [[
-      'Code',
-      lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head',
-      lang === 'ta' ? 'நாட்கள்' : 'Days Active',
-      lang === 'ta' ? 'ஆண்டு மொத்த தொகை' : 'Annual Total Amount',
-    ]],
-    body: creditRows,
-    foot: [[
-      '',
-      lang === 'ta' ? 'மொத்த வரவு' : 'Total Credit',
-      '',
-      formatCurrency(report.annualTotalCredit),
-    ]],
-    headStyles: { fillColor: [22, 163, 74], textColor: [255, 255, 255] },
-    footStyles: { fillColor: [240, 253, 244], textColor: [21, 128, 61], fontStyle: 'bold' },
-    styles: { fontSize: 8 },
-    columnStyles: { 0: { cellWidth: 15 }, 2: { halign: 'center' }, 3: { halign: 'right' } },
+  // 2. Annual Milk Summary Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'ஆண்டு பால் கொடுக்கல் வாங்கல் சுருக்கம் (Annual Milk Summary)' : 'Annual Milk Summary',
+    titleColor: '#0e7490',
+    headerBg: '#0e7490',
+    columns: [
+      { label: lang === 'ta' ? 'பிரிவு (Particulars)' : 'Particulars', widthPct: 48, align: 'left' },
+      { label: lang === 'ta' ? 'மொத்த அளவு (Litres)' : 'Total Litres', widthPct: 25, align: 'right' },
+      { label: lang === 'ta' ? 'மொத்த மதிப்பு (Amount)' : 'Total Amount', widthPct: 27, align: 'right' },
+    ],
+    rows: [
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'பால் கொள்முதல்' : 'Milk Purchase'),
+          escapeHtml(formatLitres(report.totalMilkPurchaseLitres)),
+          escapeHtml(formatCurrency(report.totalMilkPurchaseAmount)),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'உள்ளூர் பால் விற்பனை' : 'Local Sales'),
+          escapeHtml(formatLitres(report.totalLocalSalesLitres)),
+          escapeHtml(formatCurrency(report.totalLocalSalesAmount)),
+        ],
+        bg: '#f8fafc',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'ஒன்றிய விற்பனை (ஆவின்)' : 'Union Sales (Aavin)'),
+          escapeHtml(formatLitres(report.totalUnionSalesLitres)),
+          escapeHtml(formatCurrency(report.totalUnionSalesAmount)),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'பணியாளர் இலவச பால்' : 'Employee Free Gift'),
+          escapeHtml(formatLitres(report.totalFreeGiftLitres)),
+          escapeHtml(formatCurrency(report.totalFreeGiftAmount)),
+        ],
+        bg: '#f8fafc',
+      },
+    ],
   });
 
-  // Debit Heads Table
-  doc.addPage();
-  doc.setFontSize(12);
-  doc.setTextColor(185, 28, 28);
-  doc.text(lang === 'ta' ? 'ஆண்டு செலவு இனங்கள் முழு விவரம் (Debit Heads Summary)' : 'Annual Debit Heads Summary', 14, 15);
-
-  const debitRows = report.debitSummaries.map(s => [
-    s.head.code,
-    lang === 'ta' ? s.head.nameTa : s.head.nameEn,
-    String(s.entriesCount),
-    formatCurrency(s.annualTotal),
-  ]);
-
-  autoTable(doc, {
-    startY: 18,
-    theme: 'grid',
-    head: [[
-      'Code',
-      lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head',
-      lang === 'ta' ? 'நாட்கள்' : 'Days Active',
-      lang === 'ta' ? 'ஆண்டு மொத்த தொகை' : 'Annual Total Amount',
-    ]],
-    body: debitRows,
-    foot: [[
-      '',
-      lang === 'ta' ? 'மொத்த செலவு' : 'Total Debit',
-      '',
-      formatCurrency(report.annualTotalDebit),
-    ]],
-    headStyles: { fillColor: [220, 38, 38], textColor: [255, 255, 255] },
-    footStyles: { fillColor: [254, 242, 242], textColor: [185, 28, 28], fontStyle: 'bold' },
-    styles: { fontSize: 8 },
-    columnStyles: { 0: { cellWidth: 15 }, 2: { halign: 'center' }, 3: { halign: 'right' } },
+  // 3. Monthly Accounts Register (April to March)
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'மாதாந்திர பதிவேடு சுருக்கம் (Monthly Accounts Register)' : 'Monthly Accounts Register (April - March)',
+    titleColor: '#4338ca',
+    headerBg: '#4338ca',
+    columns: [
+      { label: lang === 'ta' ? 'மாதம்' : 'Month', widthPct: 18, align: 'left' },
+      { label: lang === 'ta' ? 'தொடக்க இருப்பு' : 'Opening', widthPct: 17, align: 'right' },
+      { label: lang === 'ta' ? 'பால் (லி.)' : 'Milk (L)', widthPct: 13, align: 'right' },
+      { label: lang === 'ta' ? 'வரவு (+)' : 'Credit (+)', widthPct: 17, align: 'right' },
+      { label: lang === 'ta' ? 'செலவு (-)' : 'Debit (-)', widthPct: 17, align: 'right' },
+      { label: lang === 'ta' ? 'இறுதி இருப்பு' : 'Closing', widthPct: 18, align: 'right' },
+    ],
+    rows: report.monthSummaries.map((m, i) => ({
+      cells: [
+        escapeHtml(`${lang === 'ta' ? m.monthNameTa : m.monthNameEn} ${m.year}`),
+        escapeHtml(formatCurrency(m.openingBalance)),
+        escapeHtml(formatLitres(m.totalMilkPurchaseLitres)),
+        escapeHtml(formatCurrency(m.totalCredit)),
+        escapeHtml(formatCurrency(m.totalDebit)),
+        escapeHtml(formatCurrency(m.closingBalance)),
+      ],
+      bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+    })),
+    footerRow: {
+      cells: [
+        escapeHtml(lang === 'ta' ? 'ஆண்டு மொத்தம்' : 'Annual Total'),
+        escapeHtml(formatCurrency(report.openingBalanceOnApril1)),
+        escapeHtml(formatLitres(report.totalMilkPurchaseLitres)),
+        escapeHtml(formatCurrency(report.annualTotalCredit)),
+        escapeHtml(formatCurrency(report.annualTotalDebit)),
+        escapeHtml(formatCurrency(report.closingBalanceOnMarch31)),
+      ],
+      bg: '#e0e7ff',
+      color: '#1e1b4b',
+    },
   });
 
-  doc.save(`AnnualReport_${report.financialYear.name}.pdf`);
+  // 4. Credit Heads Summary Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'ஆண்டு வரவு இனங்கள் முழு விவரம் (Credit Heads C01 - C17)' : 'Annual Credit Heads Summary (C01 - C17)',
+    titleColor: '#15803d',
+    headerBg: '#16a34a',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 12, align: 'center' },
+      { label: lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head', widthPct: 50, align: 'left' },
+      { label: lang === 'ta' ? 'நாட்கள்' : 'Days', widthPct: 13, align: 'center' },
+      { label: lang === 'ta' ? 'ஆண்டு மொத்த தொகை' : 'Annual Total', widthPct: 25, align: 'right' },
+    ],
+    rows: report.creditSummaries.map((s, i) => ({
+      cells: [
+        escapeHtml(s.head.code),
+        escapeHtml(lang === 'ta' ? s.head.nameTa : s.head.nameEn),
+        escapeHtml(String(s.entriesCount)),
+        escapeHtml(formatCurrency(s.annualTotal)),
+      ],
+      bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+    })),
+    footerRow: {
+      cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த வரவு (Total Credit)' : 'Total Credit'), '', escapeHtml(formatCurrency(report.annualTotalCredit))],
+      bg: '#dcfce7',
+      color: '#14532d',
+    },
+  });
+
+  // 5. Debit Heads Summary Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'ஆண்டு செலவு இனங்கள் முழு விவரம் (Debit Heads D01 - D29)' : 'Annual Debit Heads Summary (D01 - D29)',
+    titleColor: '#b91c1c',
+    headerBg: '#dc2626',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 12, align: 'center' },
+      { label: lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head', widthPct: 50, align: 'left' },
+      { label: lang === 'ta' ? 'நாட்கள்' : 'Days', widthPct: 13, align: 'center' },
+      { label: lang === 'ta' ? 'ஆண்டு மொத்த தொகை' : 'Annual Total', widthPct: 25, align: 'right' },
+    ],
+    rows: report.debitSummaries.map((s, i) => ({
+      cells: [
+        escapeHtml(s.head.code),
+        escapeHtml(lang === 'ta' ? s.head.nameTa : s.head.nameEn),
+        escapeHtml(String(s.entriesCount)),
+        escapeHtml(formatCurrency(s.annualTotal)),
+      ],
+      bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+    })),
+    footerRow: {
+      cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த செலவு (Total Debit)' : 'Total Debit'), '', escapeHtml(formatCurrency(report.annualTotalDebit))],
+      bg: '#fee2e2',
+      color: '#7f1d1d',
+    },
+  });
+
+  // Signatures inside bordered frame
+  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+
+  await builder.savePdf(`AnnualReport_${report.financialYear.name}.pdf`);
 }
-

@@ -8,7 +8,9 @@ import {
   copyPreviousDayData,
   createSociety,
   getAllSocieties,
-  deleteSociety
+  deleteSociety,
+  getMilkTotals,
+  updateFinancialYearOpeningBalance
 } from '../data/db';
 import { 
   isFinancialYearLeap, 
@@ -55,14 +57,19 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(dayEntries.length).toBe(366);
   });
 
-  // Test Case 3: Enter an opening balance on 1 April and verify it is used only for that day
-  it('TC3: Opening balance on 1 April is manual and used only for Day 1 initially', async () => {
+  // Test Case 3: Opening balance on 1 April carries forward across the financial year and reconciles immediately
+  it('TC3: Opening balance on 1 April carries forward across the year and reconciles in Annual Report', async () => {
     const fy = await createFinancialYear(2026, 12500);
     const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
     const day2 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-02' }).first();
 
     expect(day1?.openingBalance).toBe(12500);
-    expect(day2?.openingBalance).toBe(0); // Not calculated yet
+    expect(day2?.openingBalance).toBe(12500);
+
+    const report = await getAnnualReportData(fy.id!);
+    expect(report.isReconciled).toBe(true);
+    expect(report.openingBalanceOnApril1).toBe(12500);
+    expect(report.closingBalanceOnMarch31).toBe(12500);
   });
 
   // Test Case 4: Enter credit and debit amounts and verify closing balance calculation
@@ -331,6 +338,84 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(d29Summary?.annualTotal).toBe(1700);
     expect(d29Summary?.descriptions?.length).toBe(2);
     expect(d29Summary?.descriptions?.some(d => d.description === 'Office whitewashing')).toBe(true);
+  });
+
+  // Test Case 17: Additional manual Milk Purchase and Milk Sales entries
+  it('TC17: Additional manual milk purchase and sales entries aggregate properly and local cash sales flow to C01', async () => {
+    const fy = await createFinancialYear(2026, 10000);
+    const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+
+    const entryWithExtras = {
+      ...day1!,
+      milkPurchaseLitres: 100,
+      milkPurchaseAmount: 3200,
+      localSalesLitres: 20,
+      localSalesAmount: 900,
+      unionSalesLitres: 70,
+      unionSalesAmount: 2450,
+      extraMilkPurchases: [
+        { id: 'p2', label: 'Evening Cow Milk', litres: 45, amount: 1440, category: 'purchase' as const },
+      ],
+      extraMilkSales: [
+        { id: 's3', label: 'Evening Local Cash', litres: 15, amount: 675, category: 'local_sale' as const },
+        { id: 's4', label: 'Evening Union Dispatch', litres: 30, amount: 1050, category: 'union_sale' as const },
+      ],
+    };
+
+    const mTotals = getMilkTotals(entryWithExtras);
+    expect(mTotals.purchaseLitres).toBe(145);
+    expect(mTotals.purchaseAmount).toBe(4640);
+    expect(mTotals.localSalesLitres).toBe(35);
+    expect(mTotals.localSalesAmount).toBe(1575);
+    expect(mTotals.unionSalesLitres).toBe(100);
+    expect(mTotals.unionSalesAmount).toBe(3500);
+
+    await saveDayEntryWithHeads(entryWithExtras, {});
+    const savedDay1 = await db.dayEntries.get(day1!.id!);
+    expect(savedDay1?.totalCredit).toBe(1575); // 900 base local + 675 extra local -> C01
+    expect(savedDay1?.closingBalance).toBe(11575);
+
+    const report = await getAnnualReportData(fy.id!);
+    expect(report.totalMilkPurchaseLitres).toBe(145);
+    expect(report.totalMilkPurchaseAmount).toBe(4640);
+    expect(report.totalLocalSalesLitres).toBe(35);
+    expect(report.totalLocalSalesAmount).toBe(1575);
+    expect(report.totalUnionSalesLitres).toBe(100);
+    expect(report.totalUnionSalesAmount).toBe(3500);
+    expect(report.isReconciled).toBe(true);
+  });
+
+  // Test Case 18: Manual April 1 opening balance updates FY + Annual Summary with zero false discrepancy
+  it('TC18: Manual April 1 opening balance reflects accurately in Annual Summary without discrepancy', async () => {
+    // Create FY initially with 0 (like app auto-initialization)
+    const fy = await createFinancialYear(2026, 0);
+    const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+
+    // Scenario A: User enters manual opening balance on April 1 and saves Day 1 with credits & debits
+    await saveDayEntryWithHeads(
+      { ...day1!, openingBalance: 15000, status: 'completed' },
+      { C01: { amount: 4000 }, D01: { amount: 2500 } }
+    );
+
+    const reportA = await getAnnualReportData(fy.id!);
+    expect(reportA.openingBalanceOnApril1).toBe(15000);
+    expect(reportA.annualTotalCredit).toBe(4000);
+    expect(reportA.annualTotalDebit).toBe(2500);
+    expect(reportA.closingBalanceOnMarch31).toBe(16500);
+    expect(reportA.calculatedClosingBalance).toBe(16500);
+    expect(reportA.isReconciled).toBe(true);
+
+    // Scenario B: Simulate updateFinancialYearOpeningBalance & legacy out-of-sync March 31 repair
+    await updateFinancialYearOpeningBalance(fy.id!, 20000);
+    // Deliberately break March 31 closing in DB to simulate legacy bug before auto-repair
+    const march31 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2027-03-31' }).first();
+    await db.dayEntries.update(march31!.id!, { openingBalance: 0, closingBalance: 0 });
+
+    const reportB = await getAnnualReportData(fy.id!);
+    expect(reportB.openingBalanceOnApril1).toBe(20000);
+    expect(reportB.closingBalanceOnMarch31).toBe(21500); // 20000 + 4000 - 2500
+    expect(reportB.calculatedClosingBalance).toBe(21500);
+    expect(reportB.isReconciled).toBe(true);
   });
 });
 
