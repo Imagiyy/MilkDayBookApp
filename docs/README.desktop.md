@@ -58,12 +58,12 @@ Use **Backup → Export JSON** inside the app before uninstalling or switching b
 
 | Asset | SHA-256 Digest |
 | :--- | :--- |
-| `Milk.Day.Book.Lite.1.0.0.exe` | `6b53964f2b5f2f88b007d63ba7b62ca01a3292dab1a4aa8e262312492d3241d2` |
-| `Milk.Day.Book.1.0.0.exe` | `b6a97122a1666b98c6cb7103174b219b0e93ec9418f03f368ebeb93e6a8c1b58` |
-| `Milk.Day.Book.Setup.1.0.0.exe` | `1906d01c7e9f7c4130cacc6c2076abc75856f52227cfc46ae4868825f86becf1` |
-| `Milk.Day.Book-1.0.0.AppImage` | `7d22790bd1e63e69ec8e7a3cc93d0196d692a541d63f00d4fd6e3124f8841159` |
-| `milk-day-book_1.0.0_amd64.deb` | `949b83e427ecead7307387bad2c6421ac1bfb5df7d60910e119a4e8ee5776c65` |
-| `milk-day-book-1.0.0.tar.gz` | `1dc17e8e746bca7c091844c73bfbc66ab778325c8eb9abf8b4d0ce18df23480f` |
+| `Milk.Day.Book.Lite.1.0.0.exe` | `708ccb89de99b0956a3f9fe3fe90cacdd8bacae7d0d939aeb11f01b8276db56a` |
+| `Milk.Day.Book.1.0.0.exe` | `28e1dc6b56a59ff63f286c5bbad1d5e12ed4e8fd83690ffd3d73788f92f3103a` |
+| `Milk.Day.Book.Setup.1.0.0.exe` | `f72d03bef155681cead4a0e3287eff6ac0a553c17ec9901b9148522f96177d65` |
+| `Milk.Day.Book-1.0.0.AppImage` | `1620c28e5c9e52a4414ed269bf9c74e829c02d60c46b69b468537c7d11990d3c` |
+| `milk-day-book_1.0.0_amd64.deb` | `5ba7a2a134fbb25a2a28d6ad5f23e9965ea7f97c156d147b17ff4098d2598221` |
+| `milk-day-book-1.0.0.tar.gz` | `5a1f92e65597a79f41bed37406c2e2bdc705517288bbabf28ed5b9ad806a6461` |
 | `MilkDayBook.apk` | `52bac8385bdc7fd52ee5d7911b0e3e5bcf0704c8b190456755aaab6805675b23` |
 
 </details>
