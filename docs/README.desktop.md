@@ -90,9 +90,9 @@ Use **Backup → Export JSON** inside the app before uninstalling or switching b
 
 ## 📄 License & Contact
 
-**Freeware — All Rights Reserved © 2026 [Imagiyy](mailto:contact@imagiyy.dev).**  
+**Freeware — All Rights Reserved © 2026 [Imagiyy](mailto:zuwiabrar@gmail.com).**  
 This public repository hosts official documentation and compiled binary releases only (the application source code is maintained privately).
 
 - **Bug Reports & Feature Requests:** Open an issue in [Imagiyy/MilkDayBook-Desktop/issues](https://github.com/Imagiyy/MilkDayBook-Desktop/issues)
-- **Direct Contact:** `contact@imagiyy.dev`
+- **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)
 

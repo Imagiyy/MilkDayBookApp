@@ -100,4 +100,4 @@ npm run build:apk             # Sync Capacitor assets & assemble debug APK into 
 
 **All Rights Reserved © 2026 Imagiyy** (`package.json` marked `"private": true`).  
 Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop](https://github.com/Imagiyy/MilkDayBook-Desktop/releases/tag/v1.0.0).  
-**Maintainer:** Imagiyy (`contact@imagiyy.dev`)
+**Maintainer:** Imagiyy · **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)
