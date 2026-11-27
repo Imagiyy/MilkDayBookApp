@@ -95,3 +95,4 @@ This public repository hosts official documentation and compiled binary releases
 
 - **Bug Reports & Feature Requests:** Open an issue in [Imagiyy/MilkDayBook-Desktop/issues](https://github.com/Imagiyy/MilkDayBook-Desktop/issues)
 - **Direct Contact:** `contact@imagiyy.dev`
+

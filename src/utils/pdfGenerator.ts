@@ -571,17 +571,17 @@ export async function generateDailyDayBookPdf(
     })),
     ...((entry.extraMilkPurchases || []).length > 0
       ? [
-          {
-            cells: [
-              escapeHtml(lang === 'ta' ? 'மொத்த பால் கொள்முதல்' : 'Total Milk Purchase'),
-              escapeHtml(formatLitres(mTotals.purchaseLitres)),
-              escapeHtml(formatCurrency(mTotals.purchaseAmount)),
-            ],
-            bg: '#cffafe',
-            color: '#164e63',
-            bold: true,
-          },
-        ]
+        {
+          cells: [
+            escapeHtml(lang === 'ta' ? 'மொத்த பால் கொள்முதல்' : 'Total Milk Purchase'),
+            escapeHtml(formatLitres(mTotals.purchaseLitres)),
+            escapeHtml(formatCurrency(mTotals.purchaseAmount)),
+          ],
+          bg: '#cffafe',
+          color: '#164e63',
+          bold: true,
+        },
+      ]
       : []),
     {
       cells: [
@@ -617,19 +617,19 @@ export async function generateDailyDayBookPdf(
     }),
     ...((entry.extraMilkSales || []).length > 0
       ? [
-          {
-            cells: [
-              escapeHtml(lang === 'ta' ? 'மொத்த பால் விற்பனை' : 'Total Milk Sales'),
-              escapeHtml(formatLitres(mTotals.localSalesLitres + mTotals.unionSalesLitres)),
-              escapeHtml(
-                formatCurrency(new Decimal(mTotals.localSalesAmount).add(mTotals.unionSalesAmount).toNumber())
-              ),
-            ],
-            bg: '#dcfce7',
-            color: '#14532d',
-            bold: true,
-          },
-        ]
+        {
+          cells: [
+            escapeHtml(lang === 'ta' ? 'மொத்த பால் விற்பனை' : 'Total Milk Sales'),
+            escapeHtml(formatLitres(mTotals.localSalesLitres + mTotals.unionSalesLitres)),
+            escapeHtml(
+              formatCurrency(new Decimal(mTotals.localSalesAmount).add(mTotals.unionSalesAmount).toNumber())
+            ),
+          ],
+          bg: '#dcfce7',
+          color: '#14532d',
+          bold: true,
+        },
+      ]
       : []),
     {
       cells: [
@@ -696,10 +696,10 @@ export async function generateDailyDayBookPdf(
       creditRows.length > 0
         ? creditRows
         : [
-            {
-              cells: ['-', escapeHtml(lang === 'ta' ? 'வரவு பதிவுகள் இல்லை' : 'No credit transactions'), '-', escapeHtml(formatCurrency(0))],
-            },
-          ],
+          {
+            cells: ['-', escapeHtml(lang === 'ta' ? 'வரவு பதிவுகள் இல்லை' : 'No credit transactions'), '-', escapeHtml(formatCurrency(0))],
+          },
+        ],
     footerRow: {
       cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த வரவு (Total Credit)' : 'Total Credit'), '', escapeHtml(formatCurrency(entry.totalCredit))],
       bg: '#dcfce7',
@@ -747,10 +747,10 @@ export async function generateDailyDayBookPdf(
       debitRows.length > 0
         ? debitRows
         : [
-            {
-              cells: ['-', escapeHtml(lang === 'ta' ? 'செலவு பதிவுகள் இல்லை' : 'No debit transactions'), '-', escapeHtml(formatCurrency(0))],
-            },
-          ],
+          {
+            cells: ['-', escapeHtml(lang === 'ta' ? 'செலவு பதிவுகள் இல்லை' : 'No debit transactions'), '-', escapeHtml(formatCurrency(0))],
+          },
+        ],
     footerRow: {
       cells: ['', escapeHtml(lang === 'ta' ? 'மொத்த செலவு (Total Debit)' : 'Total Debit'), '', escapeHtml(formatCurrency(entry.totalDebit))],
       bg: '#fee2e2',
