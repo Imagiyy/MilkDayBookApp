@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
       - run: npm ci
       - run: npx tsc --noEmit
@@ -56,18 +56,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
       - run: npm ci
       - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
       - run: npm run desktop:build:linux
-      - name: Normalize & Stage Linux Assets
+      - name: Build Windows Lite (NSIS)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis
+          makensis build/build_lite.nsi
+      - name: Normalize & Stage Linux + Lite Assets
         run: |
           VER="${{ needs.test.outputs.version }}"
           mkdir -p staged-linux
           cp "release-desktop/Milk Day Book-${VER}.AppImage" "staged-linux/Milk.Day.Book-${VER}.AppImage"
           cp "release-desktop/milk-day-book_${VER}_amd64.deb" "staged-linux/milk-day-book_${VER}_amd64.deb"
           cp "release-desktop/milk-day-book-${VER}.tar.gz" "staged-linux/milk-day-book-${VER}.tar.gz"
+          cp "release-desktop/Milk.Day.Book.Lite.${VER}.exe" "staged-linux/Milk.Day.Book.Lite.${VER}.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-assets
@@ -80,31 +86,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
       - run: npm ci
       - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
       - run: npm run desktop:build:win
-      - name: Build Windows Lite (NSIS)
-        shell: pwsh
-        run: |
-          $ebNsis = Get-ChildItem -Path "$env:LOCALAPPDATA\electron-builder\Cache\nsis" -Filter "makensis.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          if ($ebNsis) {
-            $makensis = $ebNsis
-          } elseif (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") {
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          } else {
-            choco install nsis -y
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          }
-          & $makensis build/build_lite.nsi
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Normalize & Stage Windows Assets
         shell: pwsh
         run: |
           $ver = "${{ needs.test.outputs.version }}"
           New-Item -ItemType Directory -Force -Path staged-win | Out-Null
-          Copy-Item "release-desktop/Milk.Day.Book.Lite.$ver.exe" "staged-win/Milk.Day.Book.Lite.$ver.exe"
           Copy-Item "release-desktop/Milk Day Book Setup $ver.exe" "staged-win/Milk.Day.Book.Setup.$ver.exe"
           Copy-Item "release-desktop/Milk Day Book $ver.exe" "staged-win/Milk.Day.Book.$ver.exe"
       - uses: actions/upload-artifact@v4
@@ -119,7 +110,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
       - uses: actions/setup-java@v5
         with:
@@ -152,7 +143,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           path: dist-artifacts

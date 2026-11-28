@@ -14,7 +14,7 @@ Offline-first desktop and Android accounting suite built with Electron, React, T
 
 ## 🚀 Quickstart
 
-Prerequisites: **Node.js ≥ 18** and **npm ≥ 9**.
+Prerequisites: **Node.js ≥ 22** and **npm ≥ 9**.
 
 ```bash
 # 1. Clone private source repository and install packages
