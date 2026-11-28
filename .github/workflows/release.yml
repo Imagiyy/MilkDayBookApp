@@ -1,0 +1,205 @@
+name: Build & Publish Public Release
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*.*.*'
+    paths:
+      - 'src/**'
+      - 'electron/**'
+      - 'android/app/**'
+      - 'build/**'
+      - 'public/**'
+      - 'docs/README.desktop.md'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'electron-builder.json'
+      - 'capacitor.config.ts'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: milkdaybook-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: Run Vitest tests
+        id: vitest
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            VER=$(node -p "require('./package.json').version")
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          npm test | tee vitest.log
+          TEST_COUNT=$(grep -oE 'Tests +[0-9]+ +passed' vitest.log | grep -oE '[0-9]+' | head -n1 || echo "")
+          echo "count=${TEST_COUNT}" >> "$GITHUB_OUTPUT"
+    outputs:
+      test_count: ${{ steps.vitest.outputs.count }}
+      version: ${{ steps.vitest.outputs.version }}
+
+  build-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
+      - run: npm run desktop:build:linux
+      - name: Normalize & Stage Linux Assets
+        run: |
+          VER="${{ needs.test.outputs.version }}"
+          mkdir -p staged-linux
+          cp "release-desktop/Milk Day Book-${VER}.AppImage" "staged-linux/Milk.Day.Book-${VER}.AppImage"
+          cp "release-desktop/milk-day-book_${VER}_amd64.deb" "staged-linux/milk-day-book_${VER}_amd64.deb"
+          cp "release-desktop/milk-day-book-${VER}.tar.gz" "staged-linux/milk-day-book-${VER}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: staged-linux/*
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
+      - run: npm run desktop:build:win
+      - name: Build Windows Lite (NSIS)
+        shell: pwsh
+        run: |
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y
+          }
+          & $makensis build/build_lite.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Normalize & Stage Windows Assets
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.test.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path staged-win | Out-Null
+          Copy-Item "release-desktop/Milk.Day.Book.Lite.$ver.exe" "staged-win/Milk.Day.Book.Lite.$ver.exe"
+          Copy-Item "release-desktop/Milk Day Book Setup $ver.exe" "staged-win/Milk.Day.Book.Setup.$ver.exe"
+          Copy-Item "release-desktop/Milk Day Book $ver.exe" "staged-win/Milk.Day.Book.$ver.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: staged-win/*
+
+  build-android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
+      - run: npm run build
+      - run: npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Stage APK
+        run: |
+          mkdir -p staged-android
+          cp android/app/build/outputs/apk/debug/app-debug.apk staged-android/MilkDayBook.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-assets
+          path: staged-android/MilkDayBook.apk
+
+  publish-public-release:
+    needs: [test, build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Verify PUBLIC_RELEASE_TOKEN secret
+        run: |
+          if [ -z "${{ secrets.PUBLIC_RELEASE_TOKEN }}" ]; then
+            echo "::notice::Set repository secret PUBLIC_RELEASE_TOKEN in Imagiyy/MilkDayBookApp to enable automatic publishing to Imagiyy/MilkDayBook-Desktop-Android."
+            exit 0
+          fi
+      - name: Update public README and publish Release
+        if: ${{ secrets.PUBLIC_RELEASE_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${{ needs.test.outputs.version }}"
+          TAG="v${VER}"
+          PUBLIC_REPO="Imagiyy/MilkDayBook-Desktop-Android"
+
+          # Carry over existing preview screenshots from current Latest release
+          LATEST_TAG=$(gh release list --repo "$PUBLIC_REPO" --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -n "$LATEST_TAG" ]; then
+            gh release download "$LATEST_TAG" --repo "$PUBLIC_REPO" -p "*.png" -D dist-artifacts --clobber || true
+          fi
+
+          # Sync exact MiB sizes & SHA-256 digests into docs/README.desktop.md
+          TESTS_ARG=""
+          if [ -n "${{ needs.test.outputs.test_count }}" ]; then
+            TESTS_ARG="--tests ${{ needs.test.outputs.test_count }}"
+          fi
+          node scripts/update-readme-release-meta.mjs --version "$VER" --assets-root dist-artifacts $TESTS_ARG
+
+          # Force-push orphan README.md-only tree to public release repo
+          PUB_DIR=$(mktemp -d)
+          cp docs/README.desktop.md "$PUB_DIR/README.md"
+          git -C "$PUB_DIR" init -b master
+          git -C "$PUB_DIR" config user.name "github-actions[bot]"
+          git -C "$PUB_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$PUB_DIR" add README.md
+          git -C "$PUB_DIR" commit -m "docs: update Milk Day Book ${TAG} release & checksums"
+          git -C "$PUB_DIR" remote add desktop "https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git"
+          git -C "$PUB_DIR" push --force desktop master
+          rm -rf "$PUB_DIR"
+
+          # Create or update GitHub Release with fresh binaries
+          if gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$PUBLIC_REPO" --clobber dist-artifacts/*
+            gh release edit "$TAG" --repo "$PUBLIC_REPO" --latest
+          else
+            gh release create "$TAG" \
+              --repo "$PUBLIC_REPO" \
+              --target master \
+              --title "${TAG} – Milk Day Book Desktop & Mobile" \
+              --notes "Automated release ${TAG} built from MilkDayBookApp (${GITHUB_SHA::7})." \
+              --latest \
+              dist-artifacts/*
+          fi

@@ -90,8 +90,8 @@ npm run build:apk             # Sync Capacitor assets & assemble debug APK into 
 ```
 
 ### Public Release Workflow (`Imagiyy/MilkDayBook-Desktop-Android`)
-- The public repository (`Imagiyy/MilkDayBook-Desktop-Android`) intentionally contains **only `README.md`** (sourced from [docs/README.desktop.md](docs/README.desktop.md)) pushed as an orphan single-commit tree. **Never push application source code to `desktop` / `MilkDayBook-Desktop-Android`.**
-- Compiled desktop and Android installers plus screenshots are uploaded directly as binary assets to the GitHub Release (`v1.1.0`).
+- **Automated CI/CD ([.github/workflows/release.yml](.github/workflows/release.yml)):** On pushes to `master`, GitHub Actions builds Linux (`AppImage`, `.deb`, `.tar.gz`), Windows (`Setup`, `Portable`, `Lite`), and Android (`MilkDayBook.apk`), syncs SHA-256 checksums, and updates the public release when secret `PUBLIC_RELEASE_TOKEN` is configured.
+- **One-Command Local Release (`npm run release:publish`):** Rebuilds all 7 targets locally, computes sizes & SHA-256 digests (`scripts/update-readme-release-meta.mjs`), commits source updates, force-pushes `README.md` to `Imagiyy/MilkDayBook-Desktop-Android`, and updates the GitHub Release (never pushing source code to `desktop` / `MilkDayBook-Desktop-Android`). Supports `--bump patch|minor|major` and `--prune-old`.
 
 </details>
 

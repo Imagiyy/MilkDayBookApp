@@ -3,6 +3,7 @@
 
 Offline-first desktop and mobile accounting suite for Primary Milk Producers Cooperative Societies (MPCS) across Windows, Linux, and Android.
 
+<!-- RELEASE_HERO_START -->
 [![Release](https://img.shields.io/badge/Release-v1.1.0-15803d?style=for-the-badge&logo=github)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.0)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-2563eb?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.0)
 [![Mode](https://img.shields.io/badge/Storage-100%25%20Offline-0f766e?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android)
@@ -18,9 +19,11 @@ Offline-first desktop and mobile accounting suite for Primary Milk Producers Coo
 | ![Tamil Annual Summary screen showing zero-discrepancy April-to-March reconciliation](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.1.0/milk-day-book-tamil-annual.png) | ![Bordered A4 Day Book PDF exported using TAU-Marutham Tamil Unicode font](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.1.0/milk-day-book-pdf.png) |
 
 </details>
+<!-- RELEASE_HERO_END -->
 
 ---
 
+<!-- RELEASE_DOWNLOADS_START -->
 ## ⚡ Quickstart & Downloads (v1.1.0)
 
 Download the package for your system from [GitHub Releases v1.1.0](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.0) and launch directly — no server setup, login, or internet connection required:
@@ -42,7 +45,9 @@ chmod +x Milk.Day.Book-1.1.0.AppImage && ./Milk.Day.Book-1.1.0.AppImage
 # Ubuntu / Debian / Linux Mint
 sudo apt install ./milk-day-book_1.1.0_amd64.deb
 ```
+<!-- RELEASE_DOWNLOADS_END -->
 
+<!-- RELEASE_DETAILS_START -->
 <details>
 <summary>🛠️ Platform installation notes, Lite vs Full runtime guide, and SHA-256 verification checksums</summary>
 
@@ -71,6 +76,7 @@ Use **Backup → Export JSON** inside the app before uninstalling or switching b
 | `MilkDayBook.apk` | `e92c807676129c41717603aab0c6321006d4eedd3f742ed78c84673250767a7f` |
 
 </details>
+<!-- RELEASE_DETAILS_END -->
 
 ---
 
