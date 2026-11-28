@@ -4,6 +4,7 @@ import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { DailyEntryScreen } from './screens/DailyEntryScreen';
 import { CalendarScreen } from './screens/CalendarScreen';
+import { MembersScreen } from './screens/MembersScreen';
 import { AnnualReportScreen } from './screens/AnnualReportScreen';
 import { FinancialYearScreen } from './screens/FinancialYearScreen';
 import { BackupRestoreScreen } from './screens/BackupRestoreScreen';
@@ -105,6 +106,7 @@ const AppContent: React.FC = () => {
       <main className="flex-1">
         {activeTab === 'daily' && <DailyEntryScreen />}
         {activeTab === 'calendar' && <CalendarScreen />}
+        {activeTab === 'members' && <MembersScreen />}
         {activeTab === 'annual' && <AnnualReportScreen />}
         {activeTab === 'years' && <FinancialYearScreen />}
         {activeTab === 'backup' && <BackupRestoreScreen />}

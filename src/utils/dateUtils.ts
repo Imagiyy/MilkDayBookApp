@@ -104,3 +104,74 @@ export function getCurrentFinancialYearStart(): number {
   return year;
 }
 
+/**
+ * Add signed calendar days to a "YYYY-MM-DD" date string using UTC arithmetic.
+ */
+export function addDaysToDate(dateStr: string, days: number): string {
+  const [yyyy, mm, dd] = dateStr.split('-').map(Number);
+  const d = new Date(Date.UTC(yyyy, mm - 1, dd + days));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Inclusive calendar day count between two "YYYY-MM-DD" strings.
+ */
+export function getInclusiveDaysCount(fromDate: string, toDate: string): number {
+  if (!fromDate || !toDate) return 0;
+  const [fy, fm, fd] = fromDate.split('-').map(Number);
+  const [ty, tm, td] = toDate.split('-').map(Number);
+  const startMs = Date.UTC(fy, fm - 1, fd);
+  const endMs = Date.UTC(ty, tm - 1, td);
+  return Math.max(0, Math.round((endMs - startMs) / 86400000) + 1);
+}
+
+/**
+ * Return the last calendar date ("YYYY-MM-DD") of the month containing dateStr.
+ */
+export function getMonthEndDate(dateStr: string): string {
+  const [yyyy, mm] = dateStr.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(yyyy, mm, 0));
+  const y = lastDay.getUTCFullYear();
+  const m = String(lastDay.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(lastDay.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Build quick dairy cooperative billing cycle ranges for the reference date's month.
+ */
+export function getBillingCyclePresets(
+  referenceDate: string,
+  intervalDays: 7 | 10 | 15
+): { label: string; fromDate: string; toDate: string }[] {
+  const [yyyy, mm] = referenceDate.split('-');
+  const prefix = `${yyyy}-${mm}`;
+  const monthEnd = getMonthEndDate(referenceDate);
+  const lastDayNum = Number(monthEnd.slice(8, 10));
+
+  if (intervalDays === 7) {
+    return [
+      { label: 'Days 1–7', fromDate: `${prefix}-01`, toDate: `${prefix}-07` },
+      { label: 'Days 8–14', fromDate: `${prefix}-08`, toDate: `${prefix}-14` },
+      { label: 'Days 15–21', fromDate: `${prefix}-15`, toDate: `${prefix}-21` },
+      { label: `Days 22–${lastDayNum}`, fromDate: `${prefix}-22`, toDate: monthEnd },
+    ];
+  }
+
+  if (intervalDays === 10) {
+    return [
+      { label: 'Days 1–10', fromDate: `${prefix}-01`, toDate: `${prefix}-10` },
+      { label: 'Days 11–20', fromDate: `${prefix}-11`, toDate: `${prefix}-20` },
+      { label: `Days 21–${lastDayNum}`, fromDate: `${prefix}-21`, toDate: monthEnd },
+    ];
+  }
+
+  return [
+    { label: 'Days 1–15', fromDate: `${prefix}-01`, toDate: `${prefix}-15` },
+    { label: `Days 16–${lastDayNum}`, fromDate: `${prefix}-16`, toDate: monthEnd },
+  ];
+}
+

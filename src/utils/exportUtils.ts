@@ -1,11 +1,20 @@
 import { db, getMilkTotals } from '../data/db';
-import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings } from '../types';
+import {
+  FinancialYear,
+  DayEntry,
+  DayHeadAmount,
+  SocietySettings,
+  Member,
+  MemberPurchaseReport,
+  HeadSummary,
+} from '../types';
 import { ALL_HEADS, getHeadByCode } from '../data/accountHeads';
 
 export interface BackupData {
   version: string;
   exportDate: string;
   societySettings: SocietySettings[];
+  members?: Member[];
   financialYears: FinancialYear[];
   dayEntries: DayEntry[];
   dayHeadAmounts: DayHeadAmount[];
@@ -19,11 +28,13 @@ export async function createFullBackup(): Promise<string> {
   const dayEntries = await db.dayEntries.toArray();
   const dayHeadAmounts = await db.dayHeadAmounts.toArray();
   const societySettings = await db.societySettings.toArray();
+  const members = await db.members.toArray();
 
   const backup: BackupData = {
-    version: '1.0.0',
+    version: '1.1.0',
     exportDate: new Date().toISOString(),
     societySettings,
+    members,
     financialYears,
     dayEntries,
     dayHeadAmounts,
@@ -57,26 +68,35 @@ export async function restoreBackup(jsonString: string): Promise<{ success: bool
     throw new Error('Invalid backup file format: Missing financial years data.');
   }
 
-  return await db.transaction('rw', [db.financialYears, db.dayEntries, db.dayHeadAmounts, db.societySettings], async () => {
-    // Clear existing
-    await db.dayHeadAmounts.clear();
-    await db.dayEntries.clear();
-    await db.financialYears.clear();
+  return await db.transaction(
+    'rw',
+    [db.financialYears, db.dayEntries, db.dayHeadAmounts, db.societySettings, db.members],
+    async () => {
+      // Clear existing
+      await db.dayHeadAmounts.clear();
+      await db.dayEntries.clear();
+      await db.financialYears.clear();
+      await db.members.clear();
 
-    if (data.societySettings && data.societySettings.length > 0) {
-      await db.societySettings.clear();
-      await db.societySettings.bulkAdd(data.societySettings);
+      if (data.societySettings && data.societySettings.length > 0) {
+        await db.societySettings.clear();
+        await db.societySettings.bulkAdd(data.societySettings);
+      }
+
+      if (data.members && data.members.length > 0) {
+        await db.members.bulkAdd(data.members);
+      }
+
+      await db.financialYears.bulkAdd(data.financialYears);
+      await db.dayEntries.bulkAdd(data.dayEntries);
+      await db.dayHeadAmounts.bulkAdd(data.dayHeadAmounts);
+
+      return {
+        success: true,
+        count: data.financialYears.length,
+      };
     }
-
-    await db.financialYears.bulkAdd(data.financialYears);
-    await db.dayEntries.bulkAdd(data.dayEntries);
-    await db.dayHeadAmounts.bulkAdd(data.dayHeadAmounts);
-
-    return {
-      success: true,
-      count: data.financialYears.length,
-    };
-  });
+  );
 }
 
 /**
@@ -169,5 +189,183 @@ export async function exportYearToCsv(financialYearId: number, lang: 'ta' | 'en'
   // Add BOM for UTF-8 Excel support (crucial for Tamil script in Excel)
   const csvContent = '\uFEFF' + rows.map(r => r.join(',')).join('\n');
   return csvContent;
+}
+
+function escapeCsvCell(val: string): string {
+  return `"${String(val || '').replace(/"/g, '""')}"`;
+}
+
+/**
+ * Export 7/10/15-day Member Purchase & Bank Disbursement report to UTF-8 BOM CSV
+ */
+export function exportMemberReportToCsv(
+  report: MemberPurchaseReport,
+  lang: 'ta' | 'en' = 'en'
+): string {
+  const headers = [
+    lang === 'ta' ? 'வ.எண்' : 'S.No',
+    lang === 'ta' ? 'உறுப்பினர் எண்' : 'Member No',
+    lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name',
+    lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name',
+    lang === 'ta' ? 'வங்கி கணக்கு எண்' : 'Account No',
+    'IFSC Code',
+    lang === 'ta' ? 'தொலைபேசி' : 'Phone',
+    lang === 'ta' ? 'நாட்கள்' : 'Collection Days',
+    lang === 'ta' ? 'பதிவுகள்' : 'Entries',
+    lang === 'ta' ? 'மொத்த பால் (லி.)' : 'Total Quantity (Litres)',
+    lang === 'ta' ? 'வழங்க வேண்டிய தொகை (ரூ.)' : 'Payable Amount (INR)',
+  ];
+
+  const rows: string[][] = [headers];
+  report.rows.forEach((r, idx) => {
+    rows.push([
+      String(idx + 1),
+      escapeCsvCell(r.memberNo),
+      escapeCsvCell(r.memberName),
+      escapeCsvCell(r.bankName || ''),
+      escapeCsvCell(r.bankAccountNo || ''),
+      escapeCsvCell(r.ifscCode || ''),
+      escapeCsvCell(r.phone || ''),
+      String(r.activeDays),
+      String(r.entriesCount),
+      r.totalLitres.toFixed(2),
+      r.totalAmount.toFixed(2),
+    ]);
+  });
+
+  rows.push([
+    '',
+    '',
+    escapeCsvCell(lang === 'ta' ? 'மொத்தம் (Total)' : 'Total'),
+    '',
+    '',
+    '',
+    '',
+    '',
+    String(report.totalEntries),
+    report.totalLitres.toFixed(2),
+    report.totalAmount.toFixed(2),
+  ]);
+
+  return '\uFEFF' + rows.map(r => r.join(',')).join('\n');
+}
+
+/**
+ * Export full audit-year chronological date & amount entries for a single Credit/Debit head to CSV.
+ */
+export function exportHeadDetailToCsv(
+  fyName: string,
+  summary: HeadSummary,
+  lang: 'ta' | 'en' = 'en'
+): string {
+  const headTitle = `${summary.head.code} - ${lang === 'ta' ? summary.head.nameTa : summary.head.nameEn}`;
+  const headers = [
+    lang === 'ta' ? 'வ.எண்' : 'S.No',
+    lang === 'ta' ? 'நிதியாண்டு' : 'Financial Year',
+    lang === 'ta' ? 'குறியீடு' : 'Code',
+    lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head',
+    lang === 'ta' ? 'தேதி' : 'Date',
+    lang === 'ta' ? 'விவரம் / விளக்கம்' : 'Description / Narration',
+    lang === 'ta' ? 'தொகை (ரூ.)' : 'Amount (INR)',
+  ];
+
+  const rows: string[][] = [headers];
+  summary.entries.forEach((entry, idx) => {
+    rows.push([
+      String(idx + 1),
+      escapeCsvCell(fyName),
+      escapeCsvCell(entry.headCode),
+      escapeCsvCell(headTitle),
+      escapeCsvCell(entry.date),
+      escapeCsvCell(entry.description || ''),
+      entry.amount.toFixed(2),
+    ]);
+  });
+
+  rows.push([
+    '',
+    escapeCsvCell(fyName),
+    escapeCsvCell(summary.head.code),
+    escapeCsvCell(lang === 'ta' ? 'ஆண்டு மொத்தம்' : 'Annual Total'),
+    '',
+    escapeCsvCell(`${summary.entriesCount} ${lang === 'ta' ? 'பதிவுகள்' : 'entries'}`),
+    summary.annualTotal.toFixed(2),
+  ]);
+
+  return '\uFEFF' + rows.map(r => r.join(',')).join('\n');
+}
+
+/**
+ * Export full audit-year dated ledger entries across all heads in Credit or Debit category to CSV.
+ */
+export function exportCategoryHeadsDetailToCsv(
+  fyName: string,
+  summaries: HeadSummary[],
+  category: 'credit' | 'debit',
+  lang: 'ta' | 'en' = 'en'
+): string {
+  const headers = [
+    lang === 'ta' ? 'வ.எண்' : 'S.No',
+    lang === 'ta' ? 'நிதியாண்டு' : 'Financial Year',
+    lang === 'ta' ? 'வகை' : 'Category',
+    lang === 'ta' ? 'குறியீடு' : 'Head Code',
+    lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head',
+    lang === 'ta' ? 'தேதி' : 'Date',
+    lang === 'ta' ? 'விவரம் / விளக்கம்' : 'Description / Narration',
+    lang === 'ta' ? 'தொகை (ரூ.)' : 'Amount (INR)',
+  ];
+
+  const rows: string[][] = [headers];
+  let sno = 1;
+  let grandTotal = 0;
+
+  for (const summary of summaries) {
+    if (summary.entries.length === 0) continue;
+    const headName = lang === 'ta' ? summary.head.nameTa : summary.head.nameEn;
+    for (const entry of summary.entries) {
+      rows.push([
+        String(sno++),
+        escapeCsvCell(fyName),
+        escapeCsvCell(category === 'credit' ? 'Credit' : 'Debit'),
+        escapeCsvCell(entry.headCode),
+        escapeCsvCell(headName),
+        escapeCsvCell(entry.date),
+        escapeCsvCell(entry.description || ''),
+        entry.amount.toFixed(2),
+      ]);
+      grandTotal += entry.amount;
+    }
+    rows.push([
+      '',
+      escapeCsvCell(fyName),
+      escapeCsvCell(category === 'credit' ? 'Credit' : 'Debit'),
+      escapeCsvCell(summary.head.code),
+      escapeCsvCell(`${headName} — ${lang === 'ta' ? 'உப மொத்தம்' : 'Subtotal'}`),
+      '',
+      escapeCsvCell(`${summary.entriesCount} ${lang === 'ta' ? 'பதிவுகள்' : 'entries'}`),
+      summary.annualTotal.toFixed(2),
+    ]);
+  }
+
+  rows.push([
+    '',
+    escapeCsvCell(fyName),
+    escapeCsvCell(category === 'credit' ? 'Credit' : 'Debit'),
+    '',
+    escapeCsvCell(
+      category === 'credit'
+        ? lang === 'ta'
+          ? 'மொத்த வரவு'
+          : 'Total Credit'
+        : lang === 'ta'
+        ? 'மொத்த செலவு'
+        : 'Total Debit'
+    ),
+    '',
+    '',
+    grandTotal.toFixed(2),
+  ]);
+
+  return '\uFEFF' + rows.map(r => r.join(',')).join('\n');
 }
 

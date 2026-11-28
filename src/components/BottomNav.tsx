@@ -1,40 +1,45 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
-import { Edit3, CalendarDays, BarChart3, FolderGit2, Database, Settings } from 'lucide-react';
+import { Edit3, CalendarDays, Users, BarChart3, FolderGit2, Database, Settings } from 'lucide-react';
 
 export const BottomNav: React.FC = () => {
   const { activeTab, setActiveTab, language } = useApp();
 
   const navItems = [
-    { 
-      id: 'daily', 
-      label: language === 'ta' ? 'தினசரி' : 'Daily', 
-      icon: Edit3 
+    {
+      id: 'daily',
+      label: language === 'ta' ? 'தினசரி' : 'Daily',
+      icon: Edit3,
     },
-    { 
-      id: 'calendar', 
-      label: language === 'ta' ? 'நாட்காட்டி' : 'Calendar', 
-      icon: CalendarDays 
+    {
+      id: 'calendar',
+      label: language === 'ta' ? 'நாட்காட்டி' : 'Calendar',
+      icon: CalendarDays,
     },
-    { 
-      id: 'annual', 
-      label: language === 'ta' ? 'அறிக்கை' : 'Annual', 
-      icon: BarChart3 
+    {
+      id: 'members',
+      label: language === 'ta' ? 'உறுப்பினர்' : 'Members',
+      icon: Users,
     },
-    { 
-      id: 'years', 
-      label: language === 'ta' ? 'ஆண்டுகள்' : 'Years', 
-      icon: FolderGit2 
+    {
+      id: 'annual',
+      label: language === 'ta' ? 'அறிக்கை' : 'Annual',
+      icon: BarChart3,
     },
-    { 
-      id: 'backup', 
-      label: language === 'ta' ? 'காப்பு' : 'Backup', 
-      icon: Database 
+    {
+      id: 'years',
+      label: language === 'ta' ? 'ஆண்டுகள்' : 'Years',
+      icon: FolderGit2,
     },
-    { 
-      id: 'settings', 
-      label: language === 'ta' ? 'அமைப்புகள்' : 'Settings', 
-      icon: Settings 
+    {
+      id: 'backup',
+      label: language === 'ta' ? 'காப்பு' : 'Backup',
+      icon: Database,
+    },
+    {
+      id: 'settings',
+      label: language === 'ta' ? 'அமைப்பு' : 'Settings',
+      icon: Settings,
     },
   ] as const;
 

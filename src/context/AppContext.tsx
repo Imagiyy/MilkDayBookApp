@@ -32,8 +32,8 @@ interface AppContextType {
   societySettings: SocietySettings | null;
   updateSocietySettings: (settings: SocietySettings) => Promise<void>;
 
-  activeTab: 'daily' | 'calendar' | 'annual' | 'years' | 'backup' | 'settings';
-  setActiveTab: (tab: 'daily' | 'calendar' | 'annual' | 'years' | 'backup' | 'settings') => void;
+  activeTab: 'daily' | 'calendar' | 'members' | 'annual' | 'years' | 'backup' | 'settings';
+  setActiveTab: (tab: 'daily' | 'calendar' | 'members' | 'annual' | 'years' | 'backup' | 'settings') => void;
 
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -57,7 +57,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>([]);
   const [currentFinancialYear, setCurrentFinancialYear] = useState<FinancialYear | null>(null);
   const [societySettings, setSocietySettings] = useState<SocietySettings | null>(null);
-  const [activeTab, setActiveTab] = useState<'daily' | 'calendar' | 'annual' | 'years' | 'backup' | 'settings'>('daily');
+  const [activeTab, setActiveTab] = useState<'daily' | 'calendar' | 'members' | 'annual' | 'years' | 'backup' | 'settings'>('daily');
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' | 'warning' } | null>(null);

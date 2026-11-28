@@ -1,10 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { getAnnualReportData } from '../data/db';
-import { AnnualReportData } from '../types';
+import { AnnualReportData, HeadSummary } from '../types';
 import { formatCurrency, formatLitres } from '../utils/decimal';
-import { generateAnnualReportPdf } from '../utils/pdfGenerator';
-import { exportYearToCsv, downloadFile } from '../utils/exportUtils';
+import { formatDateShort } from '../utils/dateUtils';
+import {
+  generateAnnualReportPdf,
+  generateHeadDetailPdf,
+  generateCategoryHeadsDetailPdf,
+} from '../utils/pdfGenerator';
+import {
+  exportYearToCsv,
+  exportHeadDetailToCsv,
+  exportCategoryHeadsDetailToCsv,
+  downloadFile,
+} from '../utils/exportUtils';
 import { 
   BarChart3, 
   Printer, 
@@ -16,7 +26,12 @@ import {
   ArrowDownLeft, 
   ArrowUpRight,
   Droplet,
-  FileText
+  FileText,
+  Users,
+  Search,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
 } from 'lucide-react';
 
 export const AnnualReportScreen: React.FC = () => {
@@ -26,6 +41,7 @@ export const AnnualReportScreen: React.FC = () => {
     currentFinancialYear,
     refreshFinancialYears,
     setActiveTab,
+    setSelectedDate,
     showNotification,
   } = useApp();
 
@@ -119,7 +135,16 @@ export const AnnualReportScreen: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              onClick={() => setActiveTab('members')}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-cyan-800 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 rounded-xl transition"
+              title="7 / 10 / 15 Days Member Payout Report & PDF"
+            >
+              <Users className="w-4 h-4 text-cyan-700" />
+              <span>{language === 'ta' ? '7/10/15 நாள் பட்டுவாடா' : 'Member Payout (7/10/15d)'}</span>
+            </button>
+
             <button
               onClick={handleExportCsv}
               className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition"
@@ -456,126 +481,128 @@ export const AnnualReportScreen: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: CREDIT HEADS TABLE */}
+      {/* TAB 3: CREDIT HEADS TABLE WITH DATE-BY-DATE AUDIT DETAILS */}
       {activeTab === 'credit' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-base text-emerald-800 flex items-center gap-2">
-              <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
-              {t('annualCreditSummary')} (C01 - C17)
-            </h3>
-            <span className="font-bold font-mono text-emerald-900 text-sm">
-              Total: {formatCurrency(report.annualTotalCredit)}
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold">
-                  <th className="py-2.5 px-3 w-16">Code</th>
-                  <th className="py-2.5 px-3">Account Head Name</th>
-                  <th className="py-2.5 px-3 text-center">Active Days</th>
-                  <th className="py-2.5 px-3 text-right">Annual Total (₹)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {report.creditSummaries.map(s => (
-                  <tr key={s.head.code} className="hover:bg-slate-50 transition">
-                    <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">
-                      {s.head.code}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span className="font-medium text-slate-800 block">
-                        {language === 'ta' ? s.head.nameTa : s.head.nameEn}
-                      </span>
-                      <span className="text-[11px] text-slate-400 block">
-                        {language === 'ta' ? s.head.nameEn : s.head.nameTa}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {s.entriesCount}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
-                      {formatCurrency(s.annualTotal)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="bg-emerald-100/70 border-t-2 border-emerald-300 font-bold text-emerald-950">
-                  <td colSpan={3} className="py-3 px-3 text-right">
-                    Total Credit:
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono text-base">
-                    {formatCurrency(report.annualTotalCredit)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
+        <AnnualHeadSummarySection
+          report={report}
+          category="credit"
+          summaries={report.creditSummaries}
+          annualTotal={report.annualTotalCredit}
+          title={`${t('annualCreditSummary')} (C01 - C17)`}
+          language={language}
+          generatingPdf={generatingPdf}
+          onDownloadCategoryPdf={async () => {
+            if (generatingPdf) return;
+            setGeneratingPdf(true);
+            try {
+              await generateCategoryHeadsDetailPdf(report, 'credit', language);
+            } catch (err: any) {
+              showNotification(err.message || 'PDF generation failed', 'error');
+            } finally {
+              setGeneratingPdf(false);
+            }
+          }}
+          onDownloadHeadPdf={async summary => {
+            if (generatingPdf) return;
+            setGeneratingPdf(true);
+            try {
+              await generateHeadDetailPdf(report, summary, language);
+            } catch (err: any) {
+              showNotification(err.message || 'PDF generation failed', 'error');
+            } finally {
+              setGeneratingPdf(false);
+            }
+          }}
+          onExportCategoryCsv={() => {
+            const csv = exportCategoryHeadsDetailToCsv(
+              report.financialYear.name,
+              report.creditSummaries,
+              'credit',
+              language
+            );
+            downloadFile(
+              csv,
+              `Credit_AuditLedger_${report.financialYear.name}.csv`,
+              'text/csv;charset=utf-8;'
+            );
+            showNotification('Credit heads audit CSV exported!', 'success');
+          }}
+          onExportHeadCsv={summary => {
+            const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
+            downloadFile(
+              csv,
+              `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
+              'text/csv;charset=utf-8;'
+            );
+            showNotification(`${summary.head.code} audit CSV exported!`, 'success');
+          }}
+          onJumpToDate={date => {
+            setSelectedDate(date);
+            setActiveTab('daily');
+          }}
+        />
       )}
 
-      {/* TAB 4: DEBIT HEADS TABLE */}
+      {/* TAB 4: DEBIT HEADS TABLE WITH DATE-BY-DATE AUDIT DETAILS */}
       {activeTab === 'debit' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-base text-red-800 flex items-center gap-2">
-              <ArrowUpRight className="w-5 h-5 text-red-600" />
-              {t('annualDebitSummary')} (D01 - D29)
-            </h3>
-            <span className="font-bold font-mono text-red-900 text-sm">
-              Total: {formatCurrency(report.annualTotalDebit)}
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="bg-red-50 border-b border-red-200 text-red-900 font-semibold">
-                  <th className="py-2.5 px-3 w-16">Code</th>
-                  <th className="py-2.5 px-3">Account Head Name</th>
-                  <th className="py-2.5 px-3 text-center">Active Days</th>
-                  <th className="py-2.5 px-3 text-right">Annual Total (₹)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {report.debitSummaries.map(s => (
-                  <tr key={s.head.code} className="hover:bg-slate-50 transition">
-                    <td className="py-2.5 px-3 font-mono font-bold text-red-700">
-                      {s.head.code}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span className="font-medium text-slate-800 block">
-                        {language === 'ta' ? s.head.nameTa : s.head.nameEn}
-                      </span>
-                      <span className="text-[11px] text-slate-400 block">
-                        {language === 'ta' ? s.head.nameEn : s.head.nameTa}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {s.entriesCount}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
-                      {formatCurrency(s.annualTotal)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="bg-red-100/70 border-t-2 border-red-300 font-bold text-red-950">
-                  <td colSpan={3} className="py-3 px-3 text-right">
-                    Total Debit:
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono text-base">
-                    {formatCurrency(report.annualTotalDebit)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
+        <AnnualHeadSummarySection
+          report={report}
+          category="debit"
+          summaries={report.debitSummaries}
+          annualTotal={report.annualTotalDebit}
+          title={`${t('annualDebitSummary')} (D01 - D29)`}
+          language={language}
+          generatingPdf={generatingPdf}
+          onDownloadCategoryPdf={async () => {
+            if (generatingPdf) return;
+            setGeneratingPdf(true);
+            try {
+              await generateCategoryHeadsDetailPdf(report, 'debit', language);
+            } catch (err: any) {
+              showNotification(err.message || 'PDF generation failed', 'error');
+            } finally {
+              setGeneratingPdf(false);
+            }
+          }}
+          onDownloadHeadPdf={async summary => {
+            if (generatingPdf) return;
+            setGeneratingPdf(true);
+            try {
+              await generateHeadDetailPdf(report, summary, language);
+            } catch (err: any) {
+              showNotification(err.message || 'PDF generation failed', 'error');
+            } finally {
+              setGeneratingPdf(false);
+            }
+          }}
+          onExportCategoryCsv={() => {
+            const csv = exportCategoryHeadsDetailToCsv(
+              report.financialYear.name,
+              report.debitSummaries,
+              'debit',
+              language
+            );
+            downloadFile(
+              csv,
+              `Debit_AuditLedger_${report.financialYear.name}.csv`,
+              'text/csv;charset=utf-8;'
+            );
+            showNotification('Debit heads audit CSV exported!', 'success');
+          }}
+          onExportHeadCsv={summary => {
+            const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
+            downloadFile(
+              csv,
+              `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
+              'text/csv;charset=utf-8;'
+            );
+            showNotification(`${summary.head.code} audit CSV exported!`, 'success');
+          }}
+          onJumpToDate={date => {
+            setSelectedDate(date);
+            setActiveTab('daily');
+          }}
+        />
       )}
 
       {/* TAB 5: OTHERS AUDIT LOG */}
@@ -651,6 +678,372 @@ export const AnnualReportScreen: React.FC = () => {
           })()}
         </div>
       )}
+    </div>
+  );
+};
+
+interface AnnualHeadSummarySectionProps {
+  report: AnnualReportData;
+  category: 'credit' | 'debit';
+  summaries: HeadSummary[];
+  annualTotal: number;
+  title: string;
+  language: 'ta' | 'en';
+  generatingPdf: boolean;
+  onDownloadCategoryPdf: () => Promise<void>;
+  onDownloadHeadPdf: (summary: HeadSummary) => Promise<void>;
+  onExportCategoryCsv: () => void;
+  onExportHeadCsv: (summary: HeadSummary) => void;
+  onJumpToDate: (date: string) => void;
+}
+
+const AnnualHeadSummarySection: React.FC<AnnualHeadSummarySectionProps> = ({
+  category,
+  summaries,
+  annualTotal,
+  title,
+  language,
+  generatingPdf,
+  onDownloadCategoryPdf,
+  onDownloadHeadPdf,
+  onExportCategoryCsv,
+  onExportHeadCsv,
+  onJumpToDate,
+}) => {
+  const isCredit = category === 'credit';
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showZeroHeads, setShowZeroHeads] = useState(true);
+  const [expandAll, setExpandAll] = useState(false);
+  const [expandedCodes, setExpandedCodes] = useState<Record<string, boolean>>({});
+
+  const visibleSummaries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return summaries.filter(s => {
+      if (!showZeroHeads && s.annualTotal === 0) return false;
+      if (!q) return true;
+      return (
+        s.head.code.toLowerCase().includes(q) ||
+        s.head.nameEn.toLowerCase().includes(q) ||
+        s.head.nameTa.toLowerCase().includes(q) ||
+        s.entries.some(
+          e => e.date.includes(q) || (e.description && e.description.toLowerCase().includes(q))
+        )
+      );
+    });
+  }, [summaries, searchQuery, showZeroHeads]);
+
+  const toggleHead = (code: string) => {
+    setExpandAll(false);
+    setExpandedCodes(prev => ({ ...prev, [code]: !prev[code] }));
+  };
+
+  const handleToggleExpandAll = () => {
+    const next = !expandAll;
+    setExpandAll(next);
+    const updated: Record<string, boolean> = {};
+    if (next) {
+      for (const s of summaries) {
+        if (s.entries.length > 0) updated[s.head.code] = true;
+      }
+    }
+    setExpandedCodes(updated);
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
+      {/* Header & Category Download Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3
+            className={`font-bold text-base flex items-center gap-2 ${
+              isCredit ? 'text-emerald-800' : 'text-red-800'
+            }`}
+          >
+            {isCredit ? (
+              <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
+            ) : (
+              <ArrowUpRight className="w-5 h-5 text-red-600" />
+            )}
+            <span>{title}</span>
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {language === 'ta'
+              ? 'ஒவ்வொரு தலைப்பையும் கிளிக் செய்து முழு நிதியாண்டு தேதி & தொகை விவரத்தைப் பார்க்கலாம் அல்லது PDF/CSV பதிவிறக்கலாம்.'
+              : 'Click any head to view its full audit-year date & amount details, or download PDF / CSV.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onExportCategoryCsv}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+            <span>{language === 'ta' ? 'அனைத்து CSV' : 'All Details CSV'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={generatingPdf}
+            onClick={onDownloadCategoryPdf}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white rounded-xl shadow-sm transition disabled:opacity-50 ${
+              isCredit ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
+            }`}
+          >
+            <Printer className="w-4 h-4" />
+            <span>
+              {generatingPdf
+                ? language === 'ta'
+                  ? 'PDF தயாராகிறது...'
+                  : 'Generating...'
+                : language === 'ta'
+                ? 'முழு தணிக்கை PDF'
+                : 'Full Audit PDF'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter & Expand Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+        <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder={
+              language === 'ta'
+                ? 'தலைப்பு, குறியீடு அல்லது தேதி தேடு...'
+                : 'Search code, head, date or note...'
+            }
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowZeroHeads(v => !v)}
+            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+          >
+            {showZeroHeads
+              ? language === 'ta'
+                ? 'செயலில் உள்ளவை மட்டும்'
+                : 'Active Heads Only'
+              : language === 'ta'
+              ? 'அனைத்தையும் காட்டு'
+              : 'Show All Heads'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleExpandAll}
+            className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
+              expandAll
+                ? isCredit
+                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                  : 'bg-red-100 text-red-900 border-red-300'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {expandAll
+              ? language === 'ta'
+                ? 'அனைத்தையும் சுருக்கு'
+                : 'Collapse All Dates'
+              : language === 'ta'
+              ? 'அனைத்து தேதிகளையும் காட்டு'
+              : 'Expand All Dates'}
+          </button>
+        </div>
+      </div>
+
+      {/* Expandable Head Rows */}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[600px]">
+          <thead>
+            <tr
+              className={`border-b font-semibold ${
+                isCredit
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              <th className="py-2.5 px-2 w-8"></th>
+              <th className="py-2.5 px-2 w-16">Code</th>
+              <th className="py-2.5 px-2">Account Head Name</th>
+              <th className="py-2.5 px-2 text-center w-20">Entries</th>
+              <th className="py-2.5 px-2 text-right w-32">Annual Total (₹)</th>
+              <th className="py-2.5 px-2 text-right w-28">Audit Export</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {visibleSummaries.map(s => {
+              const isExpanded = Boolean(expandedCodes[s.head.code]);
+              const hasEntries = s.entries.length > 0;
+
+              return (
+                <React.Fragment key={s.head.code}>
+                  <tr
+                    onClick={() => hasEntries && toggleHead(s.head.code)}
+                    className={`transition ${hasEntries ? 'cursor-pointer' : ''} ${
+                      isExpanded
+                        ? isCredit
+                          ? 'bg-emerald-50/70'
+                          : 'bg-red-50/70'
+                        : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="py-2.5 px-2 text-center text-slate-400">
+                      {hasEntries ? (
+                        isExpanded ? (
+                          <ChevronDown className="w-4 h-4 inline" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 inline" />
+                        )
+                      ) : null}
+                    </td>
+                    <td
+                      className={`py-2.5 px-2 font-mono font-bold ${
+                        isCredit ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {s.head.code}
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <span className="font-medium text-slate-800 block">
+                        {language === 'ta' ? s.head.nameTa : s.head.nameEn}
+                      </span>
+                      <span className="text-[11px] text-slate-400 block">
+                        {language === 'ta' ? s.head.nameEn : s.head.nameTa}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 text-center font-mono text-slate-600">
+                      {s.entriesCount}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-slate-900">
+                      {formatCurrency(s.annualTotal)}
+                    </td>
+                    <td
+                      className="py-2.5 px-2 text-right"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={generatingPdf}
+                          onClick={() => onDownloadHeadPdf(s)}
+                          title={`Download ${s.head.code} full-year audit PDF`}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-40 ${
+                            isCredit
+                              ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                              : 'bg-red-50 hover:bg-red-100 text-red-800 border-red-200'
+                          }`}
+                        >
+                          PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onExportHeadCsv(s)}
+                          title={`Download ${s.head.code} full-year CSV`}
+                          className="px-2 py-1 rounded-lg text-[11px] font-bold border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 transition"
+                        >
+                          CSV
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+
+                  {isExpanded && hasEntries && (
+                    <tr className="bg-slate-50/90">
+                      <td colSpan={6} className="px-3 sm:px-6 py-3">
+                        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                          <div
+                            className={`px-3 py-2 flex items-center justify-between text-xs font-bold border-b ${
+                              isCredit
+                                ? 'bg-emerald-50/80 text-emerald-900 border-emerald-200'
+                                : 'bg-red-50/80 text-red-900 border-red-200'
+                            }`}
+                          >
+                            <span>
+                              [{s.head.code}] {language === 'ta' ? s.head.nameTa : s.head.nameEn} —{' '}
+                              {s.entriesCount} {language === 'ta' ? 'தேதி பதிவுகள்' : 'dated entries'}
+                            </span>
+                            <span className="font-mono">{formatCurrency(s.annualTotal)}</span>
+                          </div>
+
+                          <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                            {s.entries.map((entry, idx) => (
+                              <div
+                                key={`${entry.headCode}_${entry.date}_${idx}`}
+                                className="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-slate-50"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="font-mono text-[11px] text-slate-400 w-6 shrink-0">
+                                    {idx + 1}.
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onJumpToDate(entry.date)}
+                                    title="Open this date in Daily Entry"
+                                    className="inline-flex items-center gap-1 font-mono font-semibold text-cyan-800 hover:underline shrink-0"
+                                  >
+                                    <span>{formatDateShort(entry.date)}</span>
+                                    <ExternalLink className="w-3 h-3 text-cyan-600" />
+                                  </button>
+                                  {entry.headCode !== s.head.code && (
+                                    <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 shrink-0">
+                                      {entry.headCode}
+                                    </span>
+                                  )}
+                                  {entry.description && (
+                                    <span className="text-slate-600 truncate">{entry.description}</span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`font-mono font-bold shrink-0 ${
+                                    isCredit ? 'text-emerald-800' : 'text-red-800'
+                                  }`}
+                                >
+                                  {formatCurrency(entry.amount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr
+              className={`border-t-2 font-bold ${
+                isCredit
+                  ? 'bg-emerald-100/70 border-emerald-300 text-emerald-950'
+                  : 'bg-red-100/70 border-red-300 text-red-950'
+              }`}
+            >
+              <td colSpan={4} className="py-3 px-2 text-right">
+                {isCredit
+                  ? language === 'ta'
+                    ? 'மொத்த வரவு:'
+                    : 'Total Credit:'
+                  : language === 'ta'
+                  ? 'மொத்த செலவு:'
+                  : 'Total Debit:'}
+              </td>
+              <td className="py-3 px-2 text-right font-mono text-base">
+                {formatCurrency(annualTotal)}
+              </td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   );
 };

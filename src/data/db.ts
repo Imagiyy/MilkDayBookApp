@@ -1,7 +1,23 @@
 import Dexie, { Table } from 'dexie';
-import { FinancialYear, DayEntry, DayHeadAmount, SocietySettings, AnnualReportData, HeadSummary, MonthSummary, MilkExtraEntry } from '../types';
+import {
+  FinancialYear,
+  DayEntry,
+  DayHeadAmount,
+  SocietySettings,
+  AnnualReportData,
+  AccountHead,
+  HeadSummary,
+  HeadDetailEntry,
+  MonthSummary,
+  MilkExtraEntry,
+  Member,
+  MemberPurchaseEntry,
+  MemberPurchaseReport,
+  MemberAggregatedRow,
+  MemberReportDailyItem,
+} from '../types';
 import { CREDIT_HEADS, DEBIT_HEADS, ALL_HEADS, getHeadByCode } from './accountHeads';
-import { getDaysInFinancialYear, generateDatesForFinancialYear } from '../utils/dateUtils';
+import { getDaysInFinancialYear, generateDatesForFinancialYear, getInclusiveDaysCount } from '../utils/dateUtils';
 import { Decimal, safeSum, round2 } from '../utils/decimal';
 
 export class MilkDayBookDatabase extends Dexie {
@@ -9,6 +25,7 @@ export class MilkDayBookDatabase extends Dexie {
   dayEntries!: Table<DayEntry, number>;
   dayHeadAmounts!: Table<DayHeadAmount, number>;
   societySettings!: Table<SocietySettings, number>;
+  members!: Table<Member, number>;
 
   constructor() {
     super('MilkDayBookDB');
@@ -36,6 +53,14 @@ export class MilkDayBookDatabase extends Dexie {
       await tx.table('dayHeadAmounts').toCollection().modify((dha: any) => {
         if (!dha.societyId) dha.societyId = defaultSocId;
       });
+    });
+
+    this.version(3).stores({
+      financialYears: '++id, societyId, startYear, startDate, status, [societyId+startYear]',
+      dayEntries: '++id, societyId, financialYearId, date, dayNumber, status, [financialYearId+date], [societyId+date]',
+      dayHeadAmounts: '++id, societyId, dayEntryId, financialYearId, date, headCode, [financialYearId+date]',
+      societySettings: '++id, societyNameTa, societyNameEn',
+      members: '++id, societyId, memberNo, name, active, [societyId+memberNo]',
     });
   }
 }
@@ -119,12 +144,13 @@ export async function deleteSociety(societyId: number): Promise<void> {
   const fys = await db.financialYears.where('societyId').equals(societyId).toArray();
   const fyIds = fys.map(f => f.id!).filter(Boolean);
 
-  await db.transaction('rw', [db.societySettings, db.financialYears, db.dayEntries, db.dayHeadAmounts], async () => {
+  await db.transaction('rw', [db.societySettings, db.financialYears, db.dayEntries, db.dayHeadAmounts, db.members], async () => {
     for (const fyId of fyIds) {
       await db.dayHeadAmounts.where('financialYearId').equals(fyId).delete();
       await db.dayEntries.where('financialYearId').equals(fyId).delete();
       await db.financialYears.delete(fyId);
     }
+    await db.members.where('societyId').equals(societyId).delete();
     await db.societySettings.delete(societyId);
   });
 }
@@ -137,8 +163,16 @@ export function getMilkTotals(entry: DayEntry): {
   unionSalesLitres: number;
   unionSalesAmount: number;
 } {
+  const memberPurchases = entry.memberPurchases || [];
   const extraPurchases = entry.extraMilkPurchases || [];
   const extraSales = entry.extraMilkSales || [];
+
+  let memberPurchaseLitres = 0;
+  let memberPurchaseAmount = new Decimal(0);
+  for (const item of memberPurchases) {
+    memberPurchaseLitres += item.litres || 0;
+    memberPurchaseAmount = memberPurchaseAmount.add(item.amount || 0);
+  }
 
   let extraPurchaseLitres = 0;
   let extraPurchaseAmount = new Decimal(0);
@@ -162,8 +196,11 @@ export function getMilkTotals(entry: DayEntry): {
   }
 
   return {
-    purchaseLitres: round2((entry.milkPurchaseLitres || 0) + extraPurchaseLitres),
-    purchaseAmount: extraPurchaseAmount.add(entry.milkPurchaseAmount || 0).toNumber(),
+    purchaseLitres: round2((entry.milkPurchaseLitres || 0) + memberPurchaseLitres + extraPurchaseLitres),
+    purchaseAmount: memberPurchaseAmount
+      .add(extraPurchaseAmount)
+      .add(entry.milkPurchaseAmount || 0)
+      .toNumber(),
     localSalesLitres: round2((entry.localSalesLitres || 0) + extraLocalLitres),
     localSalesAmount: extraLocalAmount.add(entry.localSalesAmount || 0).toNumber(),
     unionSalesLitres: round2((entry.unionSalesLitres || 0) + extraUnionLitres),
@@ -227,6 +264,7 @@ export async function createFinancialYear(
       openingBalance: initialOpening,
       milkPurchaseLitres: 0,
       milkPurchaseAmount: 0,
+      memberPurchases: [],
       localSalesLitres: 0,
       localSalesAmount: 0,
       unionSalesLitres: 0,
@@ -387,6 +425,16 @@ export async function saveDayEntryWithHeads(
     }
   }
 
+  // Clean empty / zero-collection member rows, and reject positive entries missing a member
+  const cleanedMemberPurchases = (entry.memberPurchases || []).filter(
+    item => (item.litres || 0) > 0 || (item.amount || 0) > 0
+  );
+  for (const item of cleanedMemberPurchases) {
+    if (!item.memberNo?.trim() && !item.memberName?.trim()) {
+      throw new Error('Please select a society member for each purchase row with quantity or amount.');
+    }
+  }
+
   // Clean empty extra milk rows before persisting
   const cleanedExtraPurchases = (entry.extraMilkPurchases || []).filter(
     item => item.label.trim().length > 0 || (item.litres || 0) > 0 || (item.amount || 0) > 0
@@ -397,6 +445,7 @@ export async function saveDayEntryWithHeads(
 
   const normalizedEntry: DayEntry = {
     ...entry,
+    memberPurchases: cleanedMemberPurchases,
     extraMilkPurchases: cleanedExtraPurchases,
     extraMilkSales: cleanedExtraSales,
   };
@@ -570,6 +619,7 @@ export async function copyPreviousDayData(
 ): Promise<{
   milkPurchaseLitres: number;
   milkPurchaseAmount: number;
+  memberPurchases: MemberPurchaseEntry[];
   localSalesLitres: number;
   localSalesAmount: number;
   unionSalesLitres: number;
@@ -597,6 +647,10 @@ export async function copyPreviousDayData(
   return {
     milkPurchaseLitres: prevDay.milkPurchaseLitres,
     milkPurchaseAmount: prevDay.milkPurchaseAmount,
+    memberPurchases: (prevDay.memberPurchases || []).map((item, i) => ({
+      ...item,
+      id: `memp_${now}_${i}`,
+    })),
     localSalesLitres: prevDay.localSalesLitres,
     localSalesAmount: prevDay.localSalesAmount,
     unionSalesLitres: prevDay.unionSalesLitres,
@@ -613,6 +667,52 @@ export async function copyPreviousDayData(
     })),
     headAmounts: prevHeads,
   };
+}
+
+/**
+ * Aggregate annual totals and full chronological dated entries for each Credit/Debit head.
+ */
+function buildHeadSummaries(
+  headsList: AccountHead[],
+  othersBaseCode: 'C17' | 'D29',
+  allHeadRecords: DayHeadAmount[]
+): HeadSummary[] {
+  return headsList.map(head => {
+    const headRecs = allHeadRecords.filter(r =>
+      head.code === othersBaseCode
+        ? r.headCode === othersBaseCode || r.headCode.startsWith(`${othersBaseCode}_`)
+        : r.headCode === head.code
+    );
+
+    const positiveRecs = headRecs
+      .filter(r => (r.amount || 0) > 0)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.headCode.localeCompare(b.headCode));
+
+    let total = new Decimal(0);
+    const descriptions: { date: string; amount: number; description: string }[] = [];
+    const entries: HeadDetailEntry[] = [];
+
+    for (const r of positiveRecs) {
+      total = total.add(r.amount);
+      entries.push({
+        date: r.date,
+        amount: r.amount,
+        description: r.description || '',
+        headCode: r.headCode,
+      });
+      if (r.description) {
+        descriptions.push({ date: r.date, amount: r.amount, description: r.description });
+      }
+    }
+
+    return {
+      head,
+      annualTotal: total.toNumber(),
+      entriesCount: entries.length,
+      descriptions,
+      entries,
+    };
+  });
 }
 
 /**
@@ -680,60 +780,9 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
     annualTotalDebit = annualTotalDebit.add(d.totalDebit || 0);
   }
 
-  // Calculate Head Summaries
-  const creditSummaries: HeadSummary[] = CREDIT_HEADS.map(head => {
-    // For C17 (Others-1), aggregate both C17 and any custom other entries (C17_*)
-    const headRecs = allHeadRecords.filter(r => 
-      head.code === 'C17' 
-        ? (r.headCode === 'C17' || r.headCode.startsWith('C17_')) 
-        : r.headCode === head.code
-    );
-    let total = new Decimal(0);
-    const descriptions: { date: string; amount: number; description: string }[] = [];
-
-    for (const r of headRecs) {
-      if (r.amount > 0) {
-        total = total.add(r.amount);
-        if (r.description) {
-          descriptions.push({ date: r.date, amount: r.amount, description: r.description });
-        }
-      }
-    }
-
-    return {
-      head,
-      annualTotal: total.toNumber(),
-      entriesCount: headRecs.filter(r => r.amount > 0).length,
-      descriptions,
-    };
-  });
-
-  const debitSummaries: HeadSummary[] = DEBIT_HEADS.map(head => {
-    // For D29 (Others), aggregate both D29 and any custom other entries (D29_*)
-    const headRecs = allHeadRecords.filter(r => 
-      head.code === 'D29' 
-        ? (r.headCode === 'D29' || r.headCode.startsWith('D29_')) 
-        : r.headCode === head.code
-    );
-    let total = new Decimal(0);
-    const descriptions: { date: string; amount: number; description: string }[] = [];
-
-    for (const r of headRecs) {
-      if (r.amount > 0) {
-        total = total.add(r.amount);
-        if (r.description) {
-          descriptions.push({ date: r.date, amount: r.amount, description: r.description });
-        }
-      }
-    }
-
-    return {
-      head,
-      annualTotal: total.toNumber(),
-      entriesCount: headRecs.filter(r => r.amount > 0).length,
-      descriptions,
-    };
-  });
+  // Calculate Head Summaries with full chronological date + amount ledger entries
+  const creditSummaries = buildHeadSummaries(CREDIT_HEADS, 'C17', allHeadRecords);
+  const debitSummaries = buildHeadSummaries(DEBIT_HEADS, 'D29', allHeadRecords);
 
   const openingBalanceOnApril1 = fy.openingBalance;
   const march31Day = days[days.length - 1];
@@ -840,6 +889,283 @@ export async function getAnnualReportData(financialYearId: number): Promise<Annu
     creditSummaries,
     debitSummaries,
     monthSummaries,
+  };
+}
+
+/**
+ * List society members sorted naturally by Member No.
+ */
+export async function getMembersForSociety(societyId: number): Promise<Member[]> {
+  const list = await db.members.where('societyId').equals(societyId).toArray();
+  return list.sort((a, b) =>
+    a.memberNo.localeCompare(b.memberNo, undefined, { numeric: true, sensitivity: 'base' })
+  );
+}
+
+/**
+ * Create a new society member, enforcing unique Member No within the society.
+ */
+export async function createMember(data: {
+  societyId: number;
+  memberNo: string;
+  name: string;
+  phone?: string;
+  bankName?: string;
+  bankAccountNo?: string;
+  ifscCode?: string;
+  active?: boolean;
+}): Promise<Member> {
+  const memberNo = (data.memberNo || '').trim();
+  const name = (data.name || '').trim();
+
+  if (!memberNo) {
+    throw new Error('Member No is required.');
+  }
+  if (!name) {
+    throw new Error('Member Name is required.');
+  }
+
+  const existing = await db.members
+    .where('societyId')
+    .equals(data.societyId)
+    .and(m => m.memberNo.trim().toLowerCase() === memberNo.toLowerCase())
+    .first();
+
+  if (existing) {
+    throw new Error(`Member No "${memberNo}" already exists (${existing.name}).`);
+  }
+
+  const now = new Date().toISOString();
+  const newMember: Member = {
+    societyId: data.societyId,
+    memberNo,
+    name,
+    phone: data.phone?.trim() || '',
+    bankName: data.bankName?.trim() || '',
+    bankAccountNo: data.bankAccountNo?.trim() || '',
+    ifscCode: data.ifscCode?.trim().toUpperCase() || '',
+    active: data.active !== undefined ? data.active : true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const id = await db.members.add(newMember);
+  return { ...newMember, id };
+}
+
+/**
+ * Update an existing society member while preserving Member No uniqueness.
+ */
+export async function updateMember(id: number, patch: Partial<Member>): Promise<Member> {
+  const current = await db.members.get(id);
+  if (!current) {
+    throw new Error('Member not found.');
+  }
+
+  const nextNo = (patch.memberNo !== undefined ? patch.memberNo : current.memberNo).trim();
+  const nextName = (patch.name !== undefined ? patch.name : current.name).trim();
+
+  if (!nextNo) {
+    throw new Error('Member No is required.');
+  }
+  if (!nextName) {
+    throw new Error('Member Name is required.');
+  }
+
+  const duplicate = await db.members
+    .where('societyId')
+    .equals(current.societyId)
+    .and(m => m.id !== id && m.memberNo.trim().toLowerCase() === nextNo.toLowerCase())
+    .first();
+
+  if (duplicate) {
+    throw new Error(`Member No "${nextNo}" is already assigned to ${duplicate.name}.`);
+  }
+
+  const updated: Member = {
+    ...current,
+    ...patch,
+    memberNo: nextNo,
+    name: nextName,
+    phone: (patch.phone !== undefined ? patch.phone : current.phone || '').trim(),
+    bankName: (patch.bankName !== undefined ? patch.bankName : current.bankName || '').trim(),
+    bankAccountNo: (patch.bankAccountNo !== undefined ? patch.bankAccountNo : current.bankAccountNo || '').trim(),
+    ifscCode: (patch.ifscCode !== undefined ? patch.ifscCode : current.ifscCode || '').trim().toUpperCase(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  await db.members.put(updated);
+  return updated;
+}
+
+/**
+ * Delete a society member from the master list (historical day book rows retain snapshots).
+ */
+export async function deleteMember(id: number): Promise<void> {
+  await db.members.delete(id);
+}
+
+/**
+ * Aggregate daily milk collection per member across any date interval (e.g. 7, 10, 15 days)
+ * for payment disbursement & bank report generation.
+ */
+export async function getMemberPurchaseReport(
+  societyId: number,
+  fromDate: string,
+  toDate: string
+): Promise<MemberPurchaseReport> {
+  if (!fromDate || !toDate || fromDate > toDate) {
+    throw new Error('Invalid date interval: From Date must be on or before To Date.');
+  }
+
+  const society = await db.societySettings.get(societyId);
+  const membersList = await getMembersForSociety(societyId);
+  const memberById = new Map<number, Member>();
+  const memberByNo = new Map<string, Member>();
+  for (const m of membersList) {
+    if (m.id) memberById.set(m.id, m);
+    memberByNo.set(m.memberNo.trim().toLowerCase(), m);
+  }
+
+  const entries = await db.dayEntries
+    .where('[societyId+date]')
+    .between([societyId, fromDate], [societyId, toDate], true, true)
+    .sortBy('date');
+
+  interface Acc {
+    key: string;
+    memberId?: number;
+    memberNo: string;
+    memberName: string;
+    phone?: string;
+    bankName?: string;
+    bankAccountNo?: string;
+    ifscCode?: string;
+    litres: number;
+    amount: Decimal;
+    entriesCount: number;
+    dailyMap: Map<string, { litres: number; amount: Decimal; entriesCount: number }>;
+  }
+
+  const accMap = new Map<string, Acc>();
+  let unassignedLitres = 0;
+  let unassignedAmount = new Decimal(0);
+
+  for (const day of entries) {
+    // Track any legacy / non-member general purchases for full reconciliation
+    const dayLegacyLitres =
+      (day.milkPurchaseLitres || 0) +
+      (day.extraMilkPurchases || []).reduce((s, x) => s + (x.litres || 0), 0);
+    if (dayLegacyLitres > 0 || (day.milkPurchaseAmount || 0) > 0 || (day.extraMilkPurchases || []).length > 0) {
+      unassignedLitres = round2(unassignedLitres + dayLegacyLitres);
+      unassignedAmount = unassignedAmount.add(day.milkPurchaseAmount || 0);
+      for (const extra of day.extraMilkPurchases || []) {
+        unassignedAmount = unassignedAmount.add(extra.amount || 0);
+      }
+    }
+
+    for (const item of day.memberPurchases || []) {
+      const qty = item.litres || 0;
+      const amt = item.amount || 0;
+      if (qty === 0 && amt === 0) continue;
+
+      const resolved =
+        (item.memberId ? memberById.get(item.memberId) : undefined) ||
+        (item.memberNo ? memberByNo.get(item.memberNo.trim().toLowerCase()) : undefined);
+
+      const cleanNo = (resolved?.memberNo || item.memberNo || '').trim();
+      const cleanName = (resolved?.name || item.memberName || '').trim();
+      const key = resolved?.id
+        ? `id:${resolved.id}`
+        : `snap:${cleanNo.toLowerCase()}|${cleanName.toLowerCase()}`;
+
+      let acc = accMap.get(key);
+      if (!acc) {
+        acc = {
+          key,
+          memberId: resolved?.id ?? item.memberId,
+          memberNo: cleanNo || '-',
+          memberName: cleanName || (cleanNo ? `Member #${cleanNo}` : 'Unnamed Member'),
+          phone: resolved?.phone || '',
+          bankName: resolved?.bankName || '',
+          bankAccountNo: resolved?.bankAccountNo || '',
+          ifscCode: resolved?.ifscCode || '',
+          litres: 0,
+          amount: new Decimal(0),
+          entriesCount: 0,
+          dailyMap: new Map(),
+        };
+        accMap.set(key, acc);
+      }
+
+      acc.litres = round2(acc.litres + qty);
+      acc.amount = acc.amount.add(amt);
+      acc.entriesCount += 1;
+
+      const dayRec = acc.dailyMap.get(day.date) || {
+        litres: 0,
+        amount: new Decimal(0),
+        entriesCount: 0,
+      };
+      dayRec.litres = round2(dayRec.litres + qty);
+      dayRec.amount = dayRec.amount.add(amt);
+      dayRec.entriesCount += 1;
+      acc.dailyMap.set(day.date, dayRec);
+    }
+  }
+
+  let totalLitres = 0;
+  let totalAmount = new Decimal(0);
+  let totalEntries = 0;
+
+  const rows: MemberAggregatedRow[] = Array.from(accMap.values())
+    .map(acc => {
+      const dailyBreakdown: MemberReportDailyItem[] = Array.from(acc.dailyMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, d]) => ({
+          date,
+          litres: round2(d.litres),
+          amount: d.amount.toNumber(),
+          entriesCount: d.entriesCount,
+        }));
+
+      const rowAmount = acc.amount.toNumber();
+      totalLitres = round2(totalLitres + acc.litres);
+      totalAmount = totalAmount.add(rowAmount);
+      totalEntries += acc.entriesCount;
+
+      return {
+        key: acc.key,
+        memberId: acc.memberId,
+        memberNo: acc.memberNo,
+        memberName: acc.memberName,
+        phone: acc.phone,
+        bankName: acc.bankName,
+        bankAccountNo: acc.bankAccountNo,
+        ifscCode: acc.ifscCode,
+        activeDays: dailyBreakdown.length,
+        entriesCount: acc.entriesCount,
+        totalLitres: acc.litres,
+        totalAmount: rowAmount,
+        dailyBreakdown,
+      };
+    })
+    .sort((a, b) =>
+      a.memberNo.localeCompare(b.memberNo, undefined, { numeric: true, sensitivity: 'base' })
+    );
+
+  return {
+    society,
+    fromDate,
+    toDate,
+    intervalDays: getInclusiveDaysCount(fromDate, toDate),
+    totalMembers: rows.length,
+    totalEntries,
+    totalLitres,
+    totalAmount: totalAmount.toNumber(),
+    unassignedLitres,
+    unassignedAmount: unassignedAmount.toNumber(),
+    rows,
   };
 }
 

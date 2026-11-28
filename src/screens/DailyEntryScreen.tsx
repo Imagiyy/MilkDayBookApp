@@ -1,31 +1,34 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { 
-  db, 
-  saveDayEntryWithHeads, 
-  getHeadAmountsForDate, 
+import {
+  db,
+  saveDayEntryWithHeads,
+  getHeadAmountsForDate,
   copyPreviousDayData,
   getMilkTotals,
   updateFinancialYearOpeningBalance,
-  repairFinancialYearBalances
+  repairFinancialYearBalances,
+  getMembersForSociety,
 } from '../data/db';
 import { CREDIT_HEADS, DEBIT_HEADS } from '../data/accountHeads';
-import { DayEntry, EntryStatus, MilkExtraEntry } from '../types';
+import { DayEntry, EntryStatus, MilkExtraEntry, Member, MemberPurchaseEntry } from '../types';
 import { formatCurrency, formatLitres, Decimal, safeSum, round2 } from '../utils/decimal';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { generateDailyDayBookPdf } from '../utils/pdfGenerator';
 import { NegativeBalanceModal } from '../components/NegativeBalanceModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { FormulaInput } from '../components/FormulaInput';
-import { 
-  Save, 
-  Copy, 
-  Printer, 
-  ChevronLeft, 
-  ChevronRight, 
-  Calendar, 
-  AlertTriangle, 
-  CheckCircle2, 
+import { MemberSelect } from '../components/MemberSelect';
+import { MemberFormModal } from '../components/MemberFormModal';
+import {
+  Save,
+  Copy,
+  Printer,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
+  AlertTriangle,
+  CheckCircle2,
   Info,
   DollarSign,
   Droplet,
@@ -35,13 +38,17 @@ import {
   Eye,
   EyeOff,
   Plus,
-  Trash2
+  Trash2,
+  UserPlus,
+  Users,
+  FileText,
 } from 'lucide-react';
 
 export const DailyEntryScreen: React.FC = () => {
   const {
     t,
     language,
+    currentSociety,
     currentFinancialYear,
     refreshFinancialYears,
     selectedDate,
@@ -54,10 +61,17 @@ export const DailyEntryScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [dayEntry, setDayEntry] = useState<DayEntry | null>(null);
   const [allDaysInYear, setAllDaysInYear] = useState<DayEntry[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
   const [headAmounts, setHeadAmounts] = useState<Record<string, { amount: number; description?: string }>>({});
   const [savedOpeningOnApril1, setSavedOpeningOnApril1] = useState<number>(0);
   const [savingOpening, setSavingOpening] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+
+  // Member & Purchase UI controls
+  const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+  const [memberModalRowId, setMemberModalRowId] = useState<string | null>(null);
+  const [memberPrefillQuery, setMemberPrefillQuery] = useState('');
+  const [showGeneralPurchase, setShowGeneralPurchase] = useState(false);
   
   // Section UI toggles
   const [showAllCreditHeads, setShowAllCreditHeads] = useState(false);
@@ -82,11 +96,16 @@ export const DailyEntryScreen: React.FC = () => {
       setLoading(true);
       try {
         await repairFinancialYearBalances(currentFinancialYear.id);
-        const days = await db.dayEntries
-          .where('financialYearId')
-          .equals(currentFinancialYear.id)
-          .sortBy('date');
+        const targetSocietyId = currentSociety?.id || currentFinancialYear.societyId || societySettings?.id;
+        const [days, societyMembers] = await Promise.all([
+          db.dayEntries
+            .where('financialYearId')
+            .equals(currentFinancialYear.id)
+            .sortBy('date'),
+          targetSocietyId ? getMembersForSociety(targetSocietyId) : Promise.resolve([]),
+        ]);
         setAllDaysInYear(days);
+        setMembers(societyMembers);
 
         const targetDate = selectedDate || currentFinancialYear.startDate;
         let entry = days.find(d => d.date === targetDate);
@@ -216,6 +235,123 @@ export const DailyEntryScreen: React.FC = () => {
       const next = (prev.extraMilkPurchases || []).filter(item => item.id !== id);
       return { ...prev, extraMilkPurchases: next };
     });
+  };
+
+  // Member Milk Collection Handlers
+  const handleAddMemberPurchaseRow = () => {
+    if (!dayEntry) return;
+    const newRow: MemberPurchaseEntry = {
+      id: `memp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      memberNo: '',
+      memberName: '',
+      litres: 0,
+      amount: 0,
+    };
+    setDayEntry(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        memberPurchases: [...(prev.memberPurchases || []), newRow],
+      };
+    });
+  };
+
+  const handleLoadActiveMembers = () => {
+    if (!dayEntry) return;
+    const activeMembers = members.filter(m => m.active);
+    if (activeMembers.length === 0) return;
+
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const existing = prev.memberPurchases || [];
+      const existingIds = new Set(existing.map(r => r.memberId).filter(Boolean));
+      const existingNos = new Set(existing.map(r => r.memberNo.trim().toLowerCase()).filter(Boolean));
+      const now = Date.now();
+      const missingRows: MemberPurchaseEntry[] = activeMembers
+        .filter(m => !(m.id && existingIds.has(m.id)) && !existingNos.has(m.memberNo.trim().toLowerCase()))
+        .map((m, idx) => ({
+          id: `memp_${now}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+          memberId: m.id,
+          memberNo: m.memberNo,
+          memberName: m.name,
+          litres: 0,
+          amount: 0,
+        }));
+      return {
+        ...prev,
+        memberPurchases: [...existing, ...missingRows],
+      };
+    });
+  };
+
+  const handleUpdateMemberPurchase = (id: string, patch: Partial<MemberPurchaseEntry>) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.memberPurchases || []).map(item =>
+        item.id === id ? { ...item, ...patch } : item
+      );
+      return { ...prev, memberPurchases: next };
+    });
+  };
+
+  const handleRemoveMemberPurchase = (id: string) => {
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const next = (prev.memberPurchases || []).filter(item => item.id !== id);
+      return { ...prev, memberPurchases: next };
+    });
+  };
+
+  const handleOpenAddMemberModal = (rowId: string | null = null, query = '') => {
+    setMemberModalRowId(rowId);
+    setMemberPrefillQuery(query);
+    setIsMemberModalOpen(true);
+  };
+
+  const handleMemberCreated = (created: Member) => {
+    setMembers(prev =>
+      [...prev, created].sort((a, b) =>
+        a.memberNo.localeCompare(b.memberNo, undefined, { numeric: true, sensitivity: 'base' })
+      )
+    );
+    setDayEntry(prev => {
+      if (!prev) return null;
+      const current = prev.memberPurchases || [];
+      if (memberModalRowId) {
+        return {
+          ...prev,
+          memberPurchases: current.map(item =>
+            item.id === memberModalRowId
+              ? {
+                  ...item,
+                  memberId: created.id,
+                  memberNo: created.memberNo,
+                  memberName: created.name,
+                }
+              : item
+          ),
+        };
+      }
+      const newRow: MemberPurchaseEntry = {
+        id: `memp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        memberId: created.id,
+        memberNo: created.memberNo,
+        memberName: created.name,
+        litres: 0,
+        amount: 0,
+      };
+      return {
+        ...prev,
+        memberPurchases: [...current, newRow],
+      };
+    });
+    setIsMemberModalOpen(false);
+    setMemberModalRowId(null);
+    setMemberPrefillQuery('');
+    showNotification(
+      `${language === 'ta' ? 'உறுப்பினர் சேர்க்கப்பட்டது' : 'Member added'}: ${created.memberNo} - ${created.name}`,
+      'success'
+    );
   };
 
   // Additional Milk Sales Handlers
@@ -387,6 +523,15 @@ export const DailyEntryScreen: React.FC = () => {
   const executeSave = async (status: EntryStatus) => {
     if (!dayEntry || !currentFinancialYear) return;
 
+    // Validation: Member required when member purchase row has quantity or amount
+    for (const row of dayEntry.memberPurchases || []) {
+      if (((row.litres || 0) > 0 || (row.amount || 0) > 0) && !row.memberNo?.trim() && !row.memberName?.trim()) {
+        showNotification(t('memberRequiredForPurchase'), 'error');
+        setActiveSection('milk');
+        return;
+      }
+    }
+
     // Validation: Description required for all Other Credit and Other Debit items with positive amount
     for (const [code, val] of Object.entries(headAmounts)) {
       if ((code.startsWith('C17') || code.startsWith('D29')) && (val.amount || 0) > 0 && !val.description?.trim()) {
@@ -459,6 +604,7 @@ export const DailyEntryScreen: React.FC = () => {
           ...prev,
           milkPurchaseLitres: prevData.milkPurchaseLitres,
           milkPurchaseAmount: prevData.milkPurchaseAmount,
+          memberPurchases: prevData.memberPurchases,
           localSalesLitres: prevData.localSalesLitres,
           localSalesAmount: prevData.localSalesAmount,
           unionSalesLitres: prevData.unionSalesLitres,
@@ -729,6 +875,7 @@ export const DailyEntryScreen: React.FC = () => {
 
       {/* SECTION 1: MILK TRANSACTIONS */}
       {activeSection === 'milk' && (() => {
+        const memberPurchases = dayEntry.memberPurchases || [];
         const extraPurchases = dayEntry.extraMilkPurchases || [];
         const extraSales = dayEntry.extraMilkSales || [];
         const mTotals = getMilkTotals(dayEntry);
@@ -738,6 +885,12 @@ export const DailyEntryScreen: React.FC = () => {
         const distributed = mTotals.localSalesLitres + mTotals.unionSalesLitres + (dayEntry.freeGiftLitres || 0);
         const diff = purchased - distributed;
         const isDeficit = diff < -0.01;
+        const hasLegacyPurchase =
+          (dayEntry.milkPurchaseLitres || 0) > 0 ||
+          (dayEntry.milkPurchaseAmount || 0) > 0 ||
+          extraPurchases.length > 0;
+        const showLegacySection = hasLegacyPurchase || showGeneralPurchase;
+        const activeMemberCount = members.filter(m => m.active).length;
 
         return (
           <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 animate-fadeIn">
@@ -748,136 +901,365 @@ export const DailyEntryScreen: React.FC = () => {
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {language === 'ta'
-                  ? 'கொள்முதல் மற்றும் விற்பனைப் பிரிவுகளில் தேவைக்கேற்ப கூடுதல் பதிவுகளைச் சேர்க்கலாம்.'
-                  : 'Record milk purchase, local sales, dairy union dispatches, free gifts & additional manual entries.'}
+                  ? 'உறுப்பினர் வாரியான பால் கொள்முதல், உள்ளூர்/ஒன்றிய விற்பனை மற்றும் இலவச பால் விவரங்கள்.'
+                  : 'Record member-wise daily milk purchase, local sales, dairy union dispatches & free gifts.'}
               </p>
             </div>
 
             {/* 1. PURCHASE SECTION */}
             <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
                     <span>1. {t('milkPurchaseSection')}</span>
                     <span className="text-[10px] font-bold bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded-full">
-                      {1 + extraPurchases.length}
+                      {memberPurchases.length + extraPurchases.length + (hasLegacyPurchase ? 1 : 0)}
                     </span>
                   </h4>
                   <p className="text-[11px] text-slate-500">
                     {language === 'ta'
-                      ? 'கொள்முதல் லிட்டர், தொகை & கூடுதல் கொள்முதல் பதிவுகள்'
-                      : 'Primary procurement + optional additional purchase entries'}
+                      ? 'உறுப்பினர் எண் / பெயர் தேர்வு செய்து லிட்டர் மற்றும் தொகையைப் பதிவிடவும்'
+                      : 'Select society member by No. or Name, enter Litres & Amount (supports formulas)'}
                   </p>
                 </div>
+
                 {!isLocked && (
-                  <button
-                    type="button"
-                    onClick={handleAddExtraPurchase}
-                    title={t('addMilkPurchase')}
-                    aria-label={t('addMilkPurchase')}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white shadow-sm transition active:scale-90 shrink-0"
-                  >
-                    <Plus className="w-5 h-5" strokeWidth={2.5} />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddMemberModal(null, '')}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cyan-300 bg-white hover:bg-cyan-50 text-cyan-800 text-xs font-bold transition shadow-2xs"
+                      title={t('addNewMember')}
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{t('addNewMember')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddMemberPurchaseRow}
+                      title={t('addCollectionRow')}
+                      aria-label={t('addCollectionRow')}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold shadow-sm transition active:scale-95"
+                    >
+                      <Plus className="w-4 h-4" strokeWidth={2.5} />
+                      <span>{t('addCollectionRow')}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
-              {/* Primary Milk Purchase Row */}
-              <div className="p-3 rounded-xl bg-white border border-slate-200">
-                <span className="text-xs font-bold text-slate-700 block mb-2">
-                  {t('milkPurchaseLitres')} & {t('milkPurchaseAmount')}
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      inputMode="decimal"
-                      disabled={isLocked}
-                      value={dayEntry.milkPurchaseLitres || ''}
-                      onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
-                      placeholder="0.0"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
-                    <FormulaInput
-                      disabled={isLocked}
-                      value={dayEntry.milkPurchaseAmount || ''}
-                      onChange={val => handleMilkChange('milkPurchaseAmount', val)}
-                      placeholder="0.00 (e.g. =100 x 32)"
-                      className="w-full"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Additional Manual Purchase Rows */}
-              {extraPurchases.map((item, idx) => (
-                <div key={item.id} className="p-3 rounded-xl bg-cyan-50/50 border border-cyan-200 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-[11px] bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded shrink-0">
-                      P{idx + 2}
-                    </span>
-                    <input
-                      type="text"
-                      disabled={isLocked}
-                      value={item.label}
-                      onChange={e => handleUpdateExtraPurchase(item.id, { label: e.target.value })}
-                      placeholder={t('manualEntryParticulars')}
-                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:ring-2 focus:ring-cyan-500 focus:outline-none"
-                    />
-                    {!isLocked && (
+              {/* Member Collection Table / Rows */}
+              {memberPurchases.length === 0 ? (
+                <div className="p-4 rounded-xl bg-white border border-dashed border-cyan-300 text-center space-y-2.5">
+                  <p className="text-xs text-slate-600 font-medium">
+                    {language === 'ta'
+                      ? 'உறுப்பினர் பால் கொள்முதல் பதிவுகளைச் சேர்க்க கீழே உள்ள பொத்தானை அழுத்தவும்.'
+                      : 'Add daily milk collection rows per society member (by Member No or Name).'}
+                  </p>
+                  {!isLocked && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleRemoveExtraPurchase(item.id)}
-                        title="Remove purchase entry"
-                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                        onClick={handleAddMemberPurchaseRow}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold shadow-xs transition"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t('addCollectionRow')}</span>
                       </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        inputMode="decimal"
-                        disabled={isLocked}
-                        value={item.litres || ''}
-                        onChange={e => handleUpdateExtraPurchase(item.id, { litres: parseFloat(e.target.value) || 0 })}
-                        placeholder="0.0"
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
-                      <FormulaInput
-                        disabled={isLocked}
-                        value={item.amount || ''}
-                        onChange={val => handleUpdateExtraPurchase(item.id, { amount: val })}
-                        placeholder="0.00 (e.g. =50 x 34)"
-                        className="w-full"
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
 
-              {extraPurchases.length > 0 && (
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs font-bold text-cyan-900">
+                      {activeMemberCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleLoadActiveMembers}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>
+                            {t('loadActiveMembers')} ({activeMemberCount})
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddMemberModal(null, '')}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold transition"
+                      >
+                        <UserPlus className="w-3.5 h-3.5 text-cyan-700" />
+                        <span>+ {t('addNewMember')}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {/* Column Headers (Desktop) */}
+                  <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                    <div className="col-span-1">#</div>
+                    <div className="col-span-5">{t('memberColumnLabel')}</div>
+                    <div className="col-span-2">Litres</div>
+                    <div className="col-span-3">Amount (₹) / Formula</div>
+                    <div className="col-span-1 text-right"></div>
+                  </div>
+
+                  {memberPurchases.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="p-2.5 sm:p-3 rounded-xl bg-white border border-cyan-200 shadow-2xs grid grid-cols-1 sm:grid-cols-12 gap-2 sm:items-center"
+                    >
+                      <div className="sm:col-span-1 flex items-center justify-between sm:justify-start">
+                        <span className="font-mono font-bold text-[11px] bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded">
+                          M{idx + 1}
+                        </span>
+                        {!isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMemberPurchase(item.id)}
+                            title="Remove row"
+                            className="sm:hidden p-1 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="sm:col-span-5">
+                        <label className="sm:hidden text-[10px] font-semibold text-slate-500 block mb-1">
+                          {t('memberColumnLabel')}
+                        </label>
+                        <MemberSelect
+                          members={members}
+                          selectedMemberId={item.memberId}
+                          selectedMemberNo={item.memberNo}
+                          selectedMemberName={item.memberName}
+                          disabled={isLocked}
+                          language={language}
+                          onSelect={member =>
+                            handleUpdateMemberPurchase(item.id, {
+                              memberId: member.id,
+                              memberNo: member.memberNo,
+                              memberName: member.name,
+                            })
+                          }
+                          onRequestAddNew={query => handleOpenAddMemberModal(item.id, query)}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:contents gap-2">
+                        <div className="sm:col-span-2">
+                          <label className="sm:hidden text-[10px] font-semibold text-slate-500 block mb-1">
+                            Litres
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            inputMode="decimal"
+                            disabled={isLocked}
+                            value={item.litres || ''}
+                            onChange={e =>
+                              handleUpdateMemberPurchase(item.id, {
+                                litres: parseFloat(e.target.value) || 0,
+                              })
+                            }
+                            placeholder="0.0"
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="sm:hidden text-[10px] font-semibold text-slate-500 block mb-1">
+                            Amount (₹)
+                          </label>
+                          <FormulaInput
+                            disabled={isLocked}
+                            value={item.amount || ''}
+                            onChange={val => handleUpdateMemberPurchase(item.id, { amount: val })}
+                            placeholder="0.00 (e.g. =10 x 34)"
+                            className="w-full"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="hidden sm:flex sm:col-span-1 justify-end">
+                        {!isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMemberPurchase(item.id)}
+                            title="Remove row"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {!isLocked && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleAddMemberPurchaseRow}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-xs font-bold transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t('addCollectionRow')}</span>
+                      </button>
+
+                      {activeMemberCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleLoadActiveMembers}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{t('loadActiveMembers')}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Legacy / General Non-Member Purchase Section (Collapsible if empty) */}
+              {!showLegacySection && !isLocked && (
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowGeneralPurchase(true)}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-cyan-700 underline underline-offset-2"
+                  >
+                    + {language === 'ta' ? 'பொது / உறுப்பினர் அல்லாத கொள்முதல் சேர்க்க' : 'General / Non-Member Bulk Purchase Entry'}
+                  </button>
+                </div>
+              )}
+
+              {showLegacySection && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        {language === 'ta'
+                          ? 'பொது / உறுப்பினர் அல்லாத பால் கொள்முதல்'
+                          : 'General / Unassigned Milk Purchase'}
+                      </span>
+                      {!isLocked && (
+                        <button
+                          type="button"
+                          onClick={handleAddExtraPurchase}
+                          className="text-[11px] font-bold text-cyan-700 hover:text-cyan-900 flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{t('addMilkPurchase')}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          inputMode="decimal"
+                          disabled={isLocked}
+                          value={dayEntry.milkPurchaseLitres || ''}
+                          onChange={e => handleMilkChange('milkPurchaseLitres', e.target.value)}
+                          placeholder="0.0"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                        <FormulaInput
+                          disabled={isLocked}
+                          value={dayEntry.milkPurchaseAmount || ''}
+                          onChange={val => handleMilkChange('milkPurchaseAmount', val)}
+                          placeholder="0.00 (e.g. =100 x 32)"
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {extraPurchases.map((item, idx) => (
+                    <div key={item.id} className="p-3 rounded-xl bg-cyan-50/50 border border-cyan-200 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-[11px] bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded shrink-0">
+                          P{idx + 2}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={item.label}
+                          onChange={e => handleUpdateExtraPurchase(item.id, { label: e.target.value })}
+                          placeholder={t('manualEntryParticulars')}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                        />
+                        {!isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExtraPurchase(item.id)}
+                            title="Remove purchase entry"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-[10px] text-slate-500 block mb-1">Litres</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            inputMode="decimal"
+                            disabled={isLocked}
+                            value={item.litres || ''}
+                            onChange={e =>
+                              handleUpdateExtraPurchase(item.id, { litres: parseFloat(e.target.value) || 0 })
+                            }
+                            placeholder="0.0"
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-500 block mb-1">Amount (₹) / Formula</label>
+                          <FormulaInput
+                            disabled={isLocked}
+                            value={item.amount || ''}
+                            onChange={val => handleUpdateExtraPurchase(item.id, { amount: val })}
+                            placeholder="0.00 (e.g. =50 x 34)"
+                            className="w-full"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Subtotal & 7/10/15 Days Payout Report Shortcut */}
+              <div className="pt-2.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-cyan-900">
                   <span>{t('subtotalPurchase')}:</span>
-                  <span className="font-mono">
+                  <span className="font-mono bg-cyan-100/80 px-2 py-0.5 rounded-md">
                     {formatLitres(mTotals.purchaseLitres)} | {formatCurrency(mTotals.purchaseAmount)}
                   </span>
                 </div>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('members')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition self-start sm:self-auto"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{t('memberReportBtn')}</span>
+                </button>
+              </div>
             </div>
 
             {/* 2. SALES SECTION */}
@@ -1632,6 +2014,22 @@ export const DailyEntryScreen: React.FC = () => {
         onConfirm={() => performSave(savingStatus)}
         onCancel={() => setIsNegativeModalOpen(false)}
       />
+
+      {/* Quick Add New Society Member Modal */}
+      {(currentSociety?.id || currentFinancialYear.societyId || societySettings?.id) && (
+        <MemberFormModal
+          isOpen={isMemberModalOpen}
+          societyId={(currentSociety?.id || currentFinancialYear.societyId || societySettings?.id)!}
+          prefillQuery={memberPrefillQuery}
+          language={language}
+          onSaved={handleMemberCreated}
+          onClose={() => {
+            setIsMemberModalOpen(false);
+            setMemberModalRowId(null);
+            setMemberPrefillQuery('');
+          }}
+        />
+      )}
     </div>
   );
 };

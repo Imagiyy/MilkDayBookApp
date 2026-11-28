@@ -50,6 +50,66 @@ export interface MilkExtraEntry {
   category?: 'purchase' | 'local_sale' | 'union_sale';
 }
 
+export interface Member {
+  id?: number;
+  societyId: number;
+  memberNo: string;
+  name: string;
+  phone?: string;
+  bankName?: string;
+  bankAccountNo?: string;
+  ifscCode?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemberPurchaseEntry {
+  id: string;
+  memberId?: number;
+  memberNo: string;
+  memberName: string;
+  litres: number;
+  amount: number;
+}
+
+export interface MemberReportDailyItem {
+  date: string;
+  litres: number;
+  amount: number;
+  entriesCount: number;
+}
+
+export interface MemberAggregatedRow {
+  key: string;
+  memberId?: number;
+  memberNo: string;
+  memberName: string;
+  phone?: string;
+  bankName?: string;
+  bankAccountNo?: string;
+  ifscCode?: string;
+  activeDays: number;
+  entriesCount: number;
+  totalLitres: number;
+  totalAmount: number;
+  dailyBreakdown: MemberReportDailyItem[];
+}
+
+export interface MemberPurchaseReport {
+  society?: SocietySettings;
+  fromDate: string;
+  toDate: string;
+  intervalDays: number;
+  totalMembers: number;
+  totalEntries: number;
+  totalLitres: number;
+  totalAmount: number;
+  unassignedLitres: number;
+  unassignedAmount: number;
+  rows: MemberAggregatedRow[];
+}
+
 export interface DayEntry {
   id?: number;
   societyId?: number;
@@ -61,6 +121,7 @@ export interface DayEntry {
   // Milk Section
   milkPurchaseLitres: number;
   milkPurchaseAmount: number;
+  memberPurchases?: MemberPurchaseEntry[];
   localSalesLitres: number;
   localSalesAmount: number;
   unionSalesLitres: number;
@@ -125,11 +186,19 @@ export interface MonthSummary {
   totalDebit: number;
 }
 
+export interface HeadDetailEntry {
+  date: string;
+  amount: number;
+  description?: string;
+  headCode: string;
+}
+
 export interface HeadSummary {
   head: AccountHead;
   annualTotal: number;
   entriesCount: number;
   descriptions?: { date: string; amount: number; description: string }[];
+  entries: HeadDetailEntry[];
 }
 
 export interface AnnualReportData {

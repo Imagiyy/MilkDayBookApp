@@ -1,8 +1,15 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
-import { AnnualReportData, DayEntry, SocietySettings } from '../types';
+import {
+  AnnualReportData,
+  DayEntry,
+  SocietySettings,
+  MemberPurchaseReport,
+  HeadSummary,
+} from '../types';
 import { formatCurrency, formatLitres, Decimal } from './decimal';
 import { getMilkTotals } from '../data/db';
+import { formatDateShort } from './dateUtils';
 import maruthamRegularDataUrl from '../assets/fonts/TAU-Marutham.ttf?inline';
 import maruthamBoldDataUrl from '../assets/fonts/TAU-Marutham-Bold.ttf?inline';
 
@@ -547,17 +554,45 @@ export async function generateDailyDayBookPdf(
     ],
   });
 
-  // 2. Milk Transactions Table (including extra manual Purchase & Sales rows)
+  // 2. Milk Transactions Table (including member-wise & extra manual Purchase & Sales rows)
   const mTotals = getMilkTotals(entry);
+  const memberPurchases = entry.memberPurchases || [];
+  const extraPurchases = entry.extraMilkPurchases || [];
+  const hasPrimaryPurchase = (entry.milkPurchaseLitres || 0) > 0 || (entry.milkPurchaseAmount || 0) > 0;
+  const hasMultiplePurchases =
+    memberPurchases.length > 0 && (hasPrimaryPurchase || extraPurchases.length > 0 || memberPurchases.length > 1);
+
   const milkRows: { cells: string[]; bg?: string; color?: string; bold?: boolean }[] = [
-    {
+    ...(hasPrimaryPurchase || (memberPurchases.length === 0 && extraPurchases.length === 0)
+      ? [
+          {
+            cells: [
+              escapeHtml(
+                lang === 'ta'
+                  ? memberPurchases.length > 0
+                    ? 'பால் கொள்முதல் (பொது)'
+                    : 'பால் கொள்முதல் (முதன்மை)'
+                  : memberPurchases.length > 0
+                  ? 'Milk Purchase (General)'
+                  : 'Milk Purchase (Primary)'
+              ),
+              escapeHtml(formatLitres(entry.milkPurchaseLitres)),
+              escapeHtml(formatCurrency(entry.milkPurchaseAmount)),
+            ],
+          },
+        ]
+      : []),
+    ...memberPurchases.map((mp, idx) => ({
       cells: [
-        escapeHtml(lang === 'ta' ? 'பால் கொள்முதல் (முதன்மை)' : 'Milk Purchase (Primary)'),
-        escapeHtml(formatLitres(entry.milkPurchaseLitres)),
-        escapeHtml(formatCurrency(entry.milkPurchaseAmount)),
+        escapeHtml(
+          `${lang === 'ta' ? 'உறுப்பினர் கொள்முதல்' : 'Member'} [${mp.memberNo}] ${mp.memberName}`
+        ),
+        escapeHtml(formatLitres(mp.litres || 0)),
+        escapeHtml(formatCurrency(mp.amount || 0)),
       ],
-    },
-    ...(entry.extraMilkPurchases || []).map((p, idx) => ({
+      bg: idx % 2 === 1 ? '#f0f9ff' : '#ecfeff',
+    })),
+    ...extraPurchases.map((p, idx) => ({
       cells: [
         escapeHtml(
           p.label
@@ -569,7 +604,7 @@ export async function generateDailyDayBookPdf(
       ],
       bg: '#ecfeff',
     })),
-    ...((entry.extraMilkPurchases || []).length > 0
+    ...(extraPurchases.length > 0 || hasMultiplePurchases || memberPurchases.length === 1
       ? [
         {
           cells: [
@@ -996,8 +1031,452 @@ export async function generateAnnualReportPdf(
     },
   });
 
+  // 6. Detailed Chronological Audit Ledger per Active Head (Date + Amount)
+  addCategoryHeadDetailLedgers(builder, report.creditSummaries, 'credit', lang);
+  addCategoryHeadDetailLedgers(builder, report.debitSummaries, 'debit', lang);
+
   // Signatures inside bordered frame
   builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
 
   await builder.savePdf(`AnnualReport_${report.financialYear.name}.pdf`);
+}
+
+function addCategoryHeadDetailLedgers(
+  builder: BorderedA4DocumentBuilder,
+  summaries: HeadSummary[],
+  category: 'credit' | 'debit',
+  lang: 'ta' | 'en'
+): void {
+  const activeHeads = summaries.filter(s => s.entries.length > 0);
+  if (activeHeads.length === 0) return;
+
+  const isCredit = category === 'credit';
+  const bannerBg = isCredit ? '#ecfdf5' : '#fef2f2';
+  const bannerBorder = isCredit ? '#86efac' : '#fecaca';
+  const bannerColor = isCredit ? '#14532d' : '#7f1d1d';
+  const bannerTitle = isCredit
+    ? lang === 'ta'
+      ? 'ஆண்டு வரவு தலைப்புகள் — தேதி வாரியான முழு தணிக்கை விவரம் (Credit Details)'
+      : 'CREDIT HEADS — FULL AUDIT YEAR DATE-BY-DATE LEDGER'
+    : lang === 'ta'
+    ? 'ஆண்டு செலவு தலைப்புகள் — தேதி வாரியான முழு தணிக்கை விவரம் (Debit Details)'
+    : 'DEBIT HEADS — FULL AUDIT YEAR DATE-BY-DATE LEDGER';
+
+  builder.addHtmlBlock(`
+    <div style="margin: 8px 0 8px 0; padding: 6px 10px; background: ${bannerBg}; border: 1px solid ${bannerBorder}; border-radius: 4px; font-size: 10.5px; font-weight: 700; color: ${bannerColor};">
+      ${escapeHtml(bannerTitle)}
+    </div>
+  `);
+
+  for (const summary of activeHeads) {
+    const headName = lang === 'ta' ? summary.head.nameTa : summary.head.nameEn;
+    const altName = lang === 'ta' ? summary.head.nameEn : summary.head.nameTa;
+    const tableTitle = `[${summary.head.code}] ${headName} (${altName}) — ${summary.entriesCount} ${
+      lang === 'ta' ? 'பதிவுகள்' : 'Entries'
+    }`;
+
+    builder.addPaginatedTable({
+      title: tableTitle,
+      continuedTitle: `[${summary.head.code}] ${headName} (${lang === 'ta' ? 'தொடர்ச்சி' : 'cont.'})`,
+      titleColor: isCredit ? '#15803d' : '#b91c1c',
+      headerBg: isCredit ? '#16a34a' : '#dc2626',
+      columns: [
+        { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 9, align: 'center' },
+        { label: lang === 'ta' ? 'தேதி' : 'Date', widthPct: 17, align: 'center' },
+        { label: lang === 'ta' ? 'விவரம் / துணைக் குறியீடு' : 'Description / Ref', widthPct: 50, align: 'left' },
+        { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Amount (₹)', widthPct: 24, align: 'right' },
+      ],
+      rows: summary.entries.map((entry, idx) => {
+        const subRef =
+          entry.headCode !== summary.head.code ? `[${entry.headCode}] ` : '';
+        const descText = `${subRef}${entry.description || '-'}`;
+        return {
+          cells: [
+            escapeHtml(String(idx + 1)),
+            escapeHtml(formatDateShort(entry.date)),
+            escapeHtml(descText),
+            escapeHtml(formatCurrency(entry.amount)),
+          ],
+          bg: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
+        };
+      }),
+      footerRow: {
+        cells: [
+          '',
+          escapeHtml(`${summary.entriesCount} ${lang === 'ta' ? 'நாட்கள்' : 'entries'}`),
+          escapeHtml(lang === 'ta' ? `${summary.head.code} ஆண்டு மொத்தம்` : `${summary.head.code} Annual Total`),
+          escapeHtml(formatCurrency(summary.annualTotal)),
+        ],
+        bg: isCredit ? '#dcfce7' : '#fee2e2',
+        color: isCredit ? '#14532d' : '#7f1d1d',
+      },
+    });
+  }
+}
+
+/**
+ * Download an individual Credit/Debit head's full audit-year date & amount PDF statement.
+ */
+export async function generateHeadDetailPdf(
+  report: AnnualReportData,
+  summary: HeadSummary,
+  lang: 'ta' | 'en' = 'en'
+): Promise<void> {
+  await ensureMaruthamPdfFonts();
+
+  const isCredit = summary.head.category === 'credit';
+  const headName = lang === 'ta' ? summary.head.nameTa : summary.head.nameEn;
+  const heading =
+    lang === 'ta'
+      ? `கணக்கு தலைப்பு தணிக்கை அறிக்கை — [${summary.head.code}] ${headName}`
+      : `ACCOUNT HEAD AUDIT LEDGER — [${summary.head.code}] ${headName}`;
+  const subBadge = `FY ${report.financialYear.name} (${formatDateShort(report.financialYear.startDate)} - ${formatDateShort(report.financialYear.endDate)})`;
+
+  const socName =
+    lang === 'ta'
+      ? report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
+      : report.society?.societyNameEn || 'Milk Producers Cooperative Society';
+
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(report.society, heading, subBadge, lang),
+    `${socName}  •  ${summary.head.code}  •  FY ${report.financialYear.name}`,
+    lang
+  );
+
+  // Head Summary Metadata Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'தலைப்புச் சுருக்கம் (Head Audit Summary)' : 'Head Audit Summary',
+    titleColor: isCredit ? '#15803d' : '#b91c1c',
+    headerBg: isCredit ? '#15803d' : '#b91c1c',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 14, align: 'center' },
+      { label: lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head', widthPct: 44, align: 'left' },
+      { label: lang === 'ta' ? 'பதிவுகள்' : 'Entries', widthPct: 14, align: 'center' },
+      { label: lang === 'ta' ? 'ஆண்டு மொத்தம் (ரூ.)' : 'Annual Total (₹)', widthPct: 28, align: 'right' },
+    ],
+    rows: [
+      {
+        cells: [
+          escapeHtml(summary.head.code),
+          escapeHtml(`${summary.head.nameTa} / ${summary.head.nameEn}`),
+          escapeHtml(String(summary.entriesCount)),
+          escapeHtml(formatCurrency(summary.annualTotal)),
+        ],
+        bg: isCredit ? '#f0fdf4' : '#fef2f2',
+        bold: true,
+      },
+    ],
+  });
+
+  // Chronological Ledger Entries
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'தேதி வாரியான பரிவர்த்தனை பட்டியல்' : 'Date-by-Date Audit Transactions',
+    continuedTitle:
+      lang === 'ta' ? 'தேதி வாரியான பரிவர்த்தனை பட்டியல் (தொடர்ச்சி)' : 'Date-by-Date Transactions (cont.)',
+    titleColor: isCredit ? '#15803d' : '#b91c1c',
+    headerBg: isCredit ? '#16a34a' : '#dc2626',
+    columns: [
+      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 9, align: 'center' },
+      { label: lang === 'ta' ? 'தேதி' : 'Date', widthPct: 18, align: 'center' },
+      { label: lang === 'ta' ? 'விவரம் / விளக்கம்' : 'Description / Narration', widthPct: 49, align: 'left' },
+      { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Amount (₹)', widthPct: 24, align: 'right' },
+    ],
+    rows:
+      summary.entries.length > 0
+        ? summary.entries.map((entry, idx) => ({
+            cells: [
+              escapeHtml(String(idx + 1)),
+              escapeHtml(formatDateShort(entry.date)),
+              escapeHtml(
+                `${entry.headCode !== summary.head.code ? `[${entry.headCode}] ` : ''}${
+                  entry.description || '-'
+                }`
+              ),
+              escapeHtml(formatCurrency(entry.amount)),
+            ],
+            bg: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
+          }))
+        : [
+            {
+              cells: [
+                '-',
+                '-',
+                escapeHtml(
+                  lang === 'ta'
+                    ? 'இந்த நிதியாண்டில் இப்பிரிவில் பதிவுகள் இல்லை'
+                    : 'No transactions recorded under this head in this financial year'
+                ),
+                escapeHtml(formatCurrency(0)),
+              ],
+            },
+          ],
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(String(summary.entriesCount)),
+        escapeHtml(lang === 'ta' ? 'ஆண்டு மொத்த தொகை' : 'Full Audit Year Total'),
+        escapeHtml(formatCurrency(summary.annualTotal)),
+      ],
+      bg: isCredit ? '#dcfce7' : '#fee2e2',
+      color: isCredit ? '#14532d' : '#7f1d1d',
+    },
+  });
+
+  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+  await builder.savePdf(`HeadAudit_${summary.head.code}_${report.financialYear.name}.pdf`);
+}
+
+/**
+ * Download full audit-year dated details for all Credit OR all Debit heads in one PDF.
+ */
+export async function generateCategoryHeadsDetailPdf(
+  report: AnnualReportData,
+  category: 'credit' | 'debit',
+  lang: 'ta' | 'en' = 'en'
+): Promise<void> {
+  await ensureMaruthamPdfFonts();
+
+  const isCredit = category === 'credit';
+  const summaries = isCredit ? report.creditSummaries : report.debitSummaries;
+  const totalAmount = isCredit ? report.annualTotalCredit : report.annualTotalDebit;
+  const heading = isCredit
+    ? lang === 'ta'
+      ? `ஆண்டு வரவு தலைப்புகள் முழு தணிக்கை அறிக்கை (C01 - C17) — ${report.financialYear.name}`
+      : `ANNUAL CREDIT HEADS FULL AUDIT LEDGER (C01 - C17) — FY ${report.financialYear.name}`
+    : lang === 'ta'
+    ? `ஆண்டு செலவு தலைப்புகள் முழு தணிக்கை அறிக்கை (D01 - D29) — ${report.financialYear.name}`
+    : `ANNUAL DEBIT HEADS FULL AUDIT LEDGER (D01 - D29) — FY ${report.financialYear.name}`;
+  const subBadge = `${formatDateShort(report.financialYear.startDate)} - ${formatDateShort(report.financialYear.endDate)}`;
+
+  const socName =
+    lang === 'ta'
+      ? report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
+      : report.society?.societyNameEn || 'Milk Producers Cooperative Society';
+
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(report.society, heading, subBadge, lang),
+    `${socName}  •  FY ${report.financialYear.name}`,
+    lang
+  );
+
+  // Summary index first
+  builder.addPaginatedTable({
+    title: isCredit
+      ? lang === 'ta'
+        ? 'வரவு தலைப்புகள் சுருக்கம் (C01 - C17)'
+        : 'Credit Heads Annual Index (C01 - C17)'
+      : lang === 'ta'
+      ? 'செலவு தலைப்புகள் சுருக்கம் (D01 - D29)'
+      : 'Debit Heads Annual Index (D01 - D29)',
+    titleColor: isCredit ? '#15803d' : '#b91c1c',
+    headerBg: isCredit ? '#15803d' : '#b91c1c',
+    columns: [
+      { label: lang === 'ta' ? 'குறியீடு' : 'Code', widthPct: 12, align: 'center' },
+      { label: lang === 'ta' ? 'கணக்கு தலைப்பு' : 'Account Head', widthPct: 50, align: 'left' },
+      { label: lang === 'ta' ? 'நாட்கள்' : 'Entries', widthPct: 13, align: 'center' },
+      { label: lang === 'ta' ? 'ஆண்டு மொத்தம்' : 'Annual Total', widthPct: 25, align: 'right' },
+    ],
+    rows: summaries.map((s, i) => ({
+      cells: [
+        escapeHtml(s.head.code),
+        escapeHtml(lang === 'ta' ? s.head.nameTa : s.head.nameEn),
+        escapeHtml(String(s.entriesCount)),
+        escapeHtml(formatCurrency(s.annualTotal)),
+      ],
+      bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+    })),
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(isCredit ? (lang === 'ta' ? 'மொத்த வரவு' : 'Total Credit') : lang === 'ta' ? 'மொத்த செலவு' : 'Total Debit'),
+        '',
+        escapeHtml(formatCurrency(totalAmount)),
+      ],
+      bg: isCredit ? '#dcfce7' : '#fee2e2',
+      color: isCredit ? '#14532d' : '#7f1d1d',
+    },
+  });
+
+  // Per-head chronological dated tables
+  addCategoryHeadDetailLedgers(builder, summaries, category, lang);
+  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+
+  await builder.savePdf(
+    `${isCredit ? 'Credit' : 'Debit'}_AuditLedger_${report.financialYear.name}.pdf`
+  );
+}
+
+/**
+ * Generate A4 Member Milk Purchase & Bank Disbursement Statement PDF (7 / 10 / 15 Days)
+ * using TAU-Marutham Unicode Tamil font inside a strictly bordered layout.
+ */
+export async function generateMemberDisbursementPdf(
+  report: MemberPurchaseReport,
+  lang: 'ta' | 'en' = 'en',
+  intervalLabel?: string
+): Promise<void> {
+  await ensureMaruthamPdfFonts();
+
+  const fromDisplay = formatDateShort(report.fromDate);
+  const toDisplay = formatDateShort(report.toDate);
+  const periodLabel = intervalLabel
+    ? `${intervalLabel} (${fromDisplay} - ${toDisplay})`
+    : `${fromDisplay} - ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`;
+
+  const heading =
+    lang === 'ta'
+      ? 'உறுப்பினர் பால் கொள்முதல் & வங்கி பட்டுவாடா அறிக்கை'
+      : 'MEMBER MILK PURCHASE & BANK DISBURSEMENT STATEMENT';
+
+  const socName =
+    lang === 'ta'
+      ? report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
+      : report.society?.societyNameEn || 'Milk Producers Cooperative Society';
+
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(report.society, heading, periodLabel, lang),
+    `${socName}  •  ${periodLabel}`,
+    lang
+  );
+
+  // 1. Disbursement Period Summary Table
+  builder.addPaginatedTable({
+    title: lang === 'ta' ? 'பட்டுவாடா கால சுருக்கம் (Disbursement Summary)' : 'Disbursement Period Summary',
+    titleColor: '#0e7490',
+    headerBg: '#0e7490',
+    columns: [
+      { label: lang === 'ta' ? 'விவரம்' : 'Summary Item', widthPct: 52, align: 'left' },
+      { label: lang === 'ta' ? 'மதிப்பு / தொகை' : 'Value / Total', widthPct: 48, align: 'right' },
+    ],
+    rows: [
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'கால அளவு (கணக்கு சுழற்சி)' : 'Collection Period'),
+          escapeHtml(`${fromDisplay} to ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'பணம் பெறும் உறுப்பினர்கள் / பதிவுகள்' : 'Active Members / Collection Entries'),
+          escapeHtml(`${report.totalMembers} ${lang === 'ta' ? 'உறுப்பினர்கள்' : 'Members'} / ${report.totalEntries} ${lang === 'ta' ? 'பதிவுகள்' : 'Entries'}`),
+        ],
+        bg: '#f8fafc',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'மொத்த கொள்முதல் பால் அளவு' : 'Total Milk Quantity Collected'),
+          escapeHtml(formatLitres(report.totalLitres)),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'வங்கி மூலம் வழங்க வேண்டிய மொத்தத் தொகை' : 'Total Amount Payable via Bank'),
+          escapeHtml(formatCurrency(report.totalAmount)),
+        ],
+        bg: '#dcfce7',
+        color: '#14532d',
+        bold: true,
+      },
+    ],
+  });
+
+  // 2. Member-wise Aggregated Bank Disbursement Schedule
+  const memberRows =
+    report.rows.length > 0
+      ? report.rows.map((r, i) => {
+          const bankParts = [r.bankName, r.bankAccountNo ? `A/C: ${r.bankAccountNo}` : '', r.ifscCode ? `IFSC: ${r.ifscCode}` : '']
+            .filter((part): part is string => Boolean(part))
+            .map(escapeHtml)
+            .join('<br/>');
+          return {
+            cells: [
+              escapeHtml(String(i + 1)),
+              escapeHtml(r.memberNo),
+              escapeHtml(r.memberName),
+              bankParts || '<span style="color:#94a3b8;">-</span>',
+              escapeHtml(String(r.activeDays)),
+              escapeHtml(formatLitres(r.totalLitres)),
+              escapeHtml(formatCurrency(r.totalAmount)),
+            ],
+            bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+          };
+        })
+      : [
+          {
+            cells: [
+              '-',
+              '-',
+              escapeHtml(
+                lang === 'ta'
+                  ? 'இந்தக் காலத்தில் உறுப்பினர் பால் கொள்முதல் பதிவுகள் இல்லை'
+                  : 'No member milk purchases recorded for this interval'
+              ),
+              '-',
+              '0',
+              escapeHtml(formatLitres(0)),
+              escapeHtml(formatCurrency(0)),
+            ],
+          },
+        ];
+
+  builder.addPaginatedTable({
+    title:
+      lang === 'ta'
+        ? 'உறுப்பினர் வாரியான கொள்முதல் & வங்கி பட்டுவாடா பட்டியல்'
+        : 'Member-wise Purchase & Bank Payment Schedule',
+    continuedTitle:
+      lang === 'ta'
+        ? 'உறுப்பினர் வாரியான பட்டுவாடா பட்டியல் (தொடர்ச்சி)'
+        : 'Member-wise Bank Payment Schedule (cont.)',
+    titleColor: '#15803d',
+    headerBg: '#15803d',
+    columns: [
+      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 7, align: 'center' },
+      { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 11, align: 'center' },
+      { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 26, align: 'left' },
+      { label: lang === 'ta' ? 'வங்கி கணக்கு / IFSC' : 'Bank Account / IFSC', widthPct: 24, align: 'left' },
+      { label: lang === 'ta' ? 'நாள்' : 'Days', widthPct: 6, align: 'center' },
+      { label: lang === 'ta' ? 'பால் (லி.)' : 'Qty (L)', widthPct: 12, align: 'right' },
+      { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Payable (₹)', widthPct: 14, align: 'right' },
+    ],
+    rows: memberRows,
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(String(report.totalMembers)),
+        escapeHtml(lang === 'ta' ? 'மொத்தம் (Grand Total)' : 'Grand Total Payable'),
+        '',
+        escapeHtml(String(report.totalEntries)),
+        escapeHtml(formatLitres(report.totalLitres)),
+        escapeHtml(formatCurrency(report.totalAmount)),
+      ],
+      bg: '#dcfce7',
+      color: '#14532d',
+    },
+  });
+
+  if (report.unassignedLitres > 0 || report.unassignedAmount > 0) {
+    builder.addHtmlBlock(`
+      <div style="margin-top: 6px; margin-bottom: 6px; padding: 6px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 9px; line-height: 1.4; color: #78350f;">
+        <strong>${escapeHtml(lang === 'ta' ? 'குறிப்பு (பொது கொள்முதல்)' : 'Note (General / Unassigned Purchase)')}:</strong>
+        ${escapeHtml(formatLitres(report.unassignedLitres))} | ${escapeHtml(formatCurrency(report.unassignedAmount))}
+        ${escapeHtml(lang === 'ta' ? 'உறுப்பினர் பெயரில்லாத பொது கொள்முதலாக பதியப்பட்டுள்ளது.' : 'recorded without member assignment during this period.')}
+      </div>
+    `);
+  }
+
+  builder.addHtmlBlock(`
+    <div style="margin-top: 8px; padding: 7px 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 4px; font-size: 9px; line-height: 1.45; color: #14532d;">
+      <strong>${escapeHtml(lang === 'ta' ? 'வங்கி பட்டுவாடா சான்று' : 'Bank Disbursement Authorization')}:</strong>
+      ${escapeHtml(
+        lang === 'ta'
+          ? `மேற்கண்ட ${report.totalMembers} உறுப்பினர்களுக்கு மொத்தம் ${formatCurrency(report.totalAmount)} (${formatLitres(report.totalLitres)}) வங்கி மூலம் பட்டுவாடா செய்ய பரிந்துரைக்கப்படுகிறது.`
+          : `Certified for bank disbursement / NEFT transfer of ${formatCurrency(report.totalAmount)} across ${report.totalMembers} members for ${formatLitres(report.totalLitres)} collected between ${fromDisplay} and ${toDisplay}.`
+      )}
+    </div>
+  `);
+
+  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+
+  await builder.savePdf(`Member_Disbursement_${report.fromDate}_to_${report.toDate}.pdf`);
 }

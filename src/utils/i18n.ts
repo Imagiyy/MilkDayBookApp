@@ -11,6 +11,7 @@ export const translations = {
     // Navigation Tabs
     navDaily: 'Daily Entry',
     navCalendar: 'Calendar / Days',
+    navMembers: 'Members & Pay',
     navAnnual: 'Annual Report',
     navYears: 'Financial Years',
     navSettings: 'Settings',
@@ -184,6 +185,12 @@ export const translations = {
     saveOpeningBalance: 'Apply Opening Balance',
     openingBalanceUpdated: 'April 1 Opening Balance updated and carried forward across the financial year!',
     generatingPdf: 'Generating PDF...',
+    memberColumnLabel: 'Member (ID / Name)',
+    addNewMember: 'Add Member',
+    addCollectionRow: 'Add Collection Row',
+    loadActiveMembers: 'Load Active Members',
+    memberReportBtn: '7 / 10 / 15 Days Payout & PDF',
+    memberRequiredForPurchase: 'Please select a society member for each purchase row with litres or amount.',
 
     // Common Buttons
     save: 'Save',
@@ -207,6 +214,7 @@ export const translations = {
     // Navigation Tabs
     navDaily: 'தினசரி பதிவு',
     navCalendar: 'நாட்காட்டி / பட்டியல்',
+    navMembers: 'உறுப்பினர் & பட்டுவாடா',
     navAnnual: 'ஆண்டு அறிக்கை',
     navYears: 'நிதியாண்டுகள்',
     navSettings: 'அமைப்புகள்',
@@ -380,6 +388,12 @@ export const translations = {
     saveOpeningBalance: 'தொடக்க இருப்பை சேமி',
     openingBalanceUpdated: 'ஏப்ரல் 1 தொடக்க இருப்பு சேமிக்கப்பட்டு ஆண்டு முழுவதும் கணக்கிடப்பட்டது!',
     generatingPdf: 'PDF உருவாக்கப்படுகிறது...',
+    memberColumnLabel: 'உறுப்பினர் (எண் / பெயர்)',
+    addNewMember: 'புதிய உறுப்பினர்',
+    addCollectionRow: 'பதிவு சேர்க்க',
+    loadActiveMembers: 'உறுப்பினர்களை ஏற்று',
+    memberReportBtn: '7 / 10 / 15 நாள் பட்டுவாடா & PDF',
+    memberRequiredForPurchase: 'லிட்டர் அல்லது தொகை உள்ளிடப்பட்ட ஒவ்வொரு வரிக்கும் உறுப்பினரைத் தேர்ந்தெடுக்கவும்.',
 
     // Common Buttons
     save: 'சேமி',

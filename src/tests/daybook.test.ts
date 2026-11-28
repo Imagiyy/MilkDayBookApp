@@ -10,17 +10,32 @@ import {
   getAllSocieties,
   deleteSociety,
   getMilkTotals,
-  updateFinancialYearOpeningBalance
+  updateFinancialYearOpeningBalance,
+  createMember,
+  updateMember,
+  deleteMember,
+  getMembersForSociety,
+  getMemberPurchaseReport,
 } from '../data/db';
+import {
+  createFullBackup,
+  restoreBackup,
+  exportMemberReportToCsv,
+  exportHeadDetailToCsv,
+  exportCategoryHeadsDetailToCsv,
+} from '../utils/exportUtils';
 import { 
   isFinancialYearLeap, 
   getDaysInFinancialYear, 
-  generateDatesForFinancialYear 
+  generateDatesForFinancialYear,
+  addDaysToDate,
+  getInclusiveDaysCount,
 } from '../utils/dateUtils';
 import { Decimal, formatCurrency } from '../utils/decimal';
 
 describe('Milk Producers Cooperative Society Day Book Tests', () => {
   beforeEach(async () => {
+    await db.members.clear();
     await db.dayHeadAmounts.clear();
     await db.dayEntries.clear();
     await db.financialYears.clear();
@@ -416,6 +431,296 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(reportB.closingBalanceOnMarch31).toBe(21500); // 20000 + 4000 - 2500
     expect(reportB.calculatedClosingBalance).toBe(21500);
     expect(reportB.isReconciled).toBe(true);
+  });
+
+  // Test Case 19: Society Member CRUD, uniqueness, natural sorting & society isolation
+  it('TC19: Society members support unique Member No per society, editing, and natural sorting', async () => {
+    const soc1 = await createSociety({ societyNameTa: 'சங்கம் A', societyNameEn: 'Society A' });
+    const soc2 = await createSociety({ societyNameTa: 'சங்கம் B', societyNameEn: 'Society B' });
+
+    const m10 = await createMember({ societyId: soc1.id!, memberNo: '10', name: 'Selvam' });
+    const m2 = await createMember({
+      societyId: soc1.id!,
+      memberNo: '2',
+      name: 'Kumar',
+      bankName: 'SBI',
+      bankAccountNo: '1234567890',
+      ifscCode: 'sbin0001234',
+    });
+    await createMember({ societyId: soc1.id!, memberNo: '1', name: 'முத்துக்குமார்' });
+
+    // Same Member No "1" is allowed in a different society
+    await createMember({ societyId: soc2.id!, memberNo: '1', name: 'Other Society Member' });
+
+    // Duplicate Member No in same society rejects (case-insensitive)
+    await expect(
+      createMember({ societyId: soc1.id!, memberNo: '2', name: 'Duplicate' })
+    ).rejects.toThrow(/already exists/);
+
+    expect(m2.ifscCode).toBe('SBIN0001234');
+
+    const sorted = await getMembersForSociety(soc1.id!);
+    expect(sorted.map(m => m.memberNo)).toEqual(['1', '2', '10']);
+
+    const updated = await updateMember(m10.id!, { bankAccountNo: '99887766', bankName: 'IOB' });
+    expect(updated.bankAccountNo).toBe('99887766');
+
+    await deleteMember(m2.id!);
+    const remaining = await getMembersForSociety(soc1.id!);
+    expect(remaining.map(m => m.memberNo)).toEqual(['1', '10']);
+  });
+
+  // Test Case 20: Daily Member Milk Purchases aggregate into daily totals, copyPreviousDayData & Annual Report
+  it('TC20: Daily member milk purchases aggregate cleanly into DayEntry totals and Annual Report', async () => {
+    const soc = await createSociety({ societyNameTa: 'சங்கம்', societyNameEn: 'Test MPCS' });
+    const fy = await createFinancialYear(2026, 5000, soc.id!);
+    const m1 = await createMember({ societyId: soc.id!, memberNo: '101', name: 'Anand' });
+    const m2 = await createMember({ societyId: soc.id!, memberNo: '102', name: 'Bala' });
+
+    const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+
+    // Missing member for positive entry must reject
+    await expect(
+      saveDayEntryWithHeads(
+        {
+          ...day1!,
+          memberPurchases: [{ id: 'bad', memberNo: '', memberName: '', litres: 5, amount: 180 }],
+        },
+        {}
+      )
+    ).rejects.toThrow(/select a society member/i);
+
+    // Zero-only loaded rows get stripped; positive member rows persist and sum
+    await saveDayEntryWithHeads(
+      {
+        ...day1!,
+        memberPurchases: [
+          { id: 'r1', memberId: m1.id, memberNo: m1.memberNo, memberName: m1.name, litres: 12.5, amount: 450 },
+          { id: 'r2', memberId: m2.id, memberNo: m2.memberNo, memberName: m2.name, litres: 0, amount: 0 },
+        ],
+        localSalesLitres: 10,
+        localSalesAmount: 420,
+      },
+      {}
+    );
+
+    const savedDay1 = await db.dayEntries.get(day1!.id!);
+    expect(savedDay1?.memberPurchases?.length).toBe(1);
+    const totals = getMilkTotals(savedDay1!);
+    expect(totals.purchaseLitres).toBe(12.5);
+    expect(totals.purchaseAmount).toBe(450);
+
+    const copied = await copyPreviousDayData(fy.id!, '2026-04-02');
+    expect(copied?.memberPurchases.length).toBe(1);
+    expect(copied?.memberPurchases[0].memberNo).toBe('101');
+    expect(copied?.memberPurchases[0].id).not.toBe('r1');
+
+    const annual = await getAnnualReportData(fy.id!);
+    expect(annual.totalMilkPurchaseLitres).toBe(12.5);
+    expect(annual.totalMilkPurchaseAmount).toBe(450);
+  });
+
+  // Test Case 21: 7 / 10 / 15-day interval aggregation across multiple dates & bank CSV export
+  it('TC21: Aggregates member milk collection over 7, 10, and 15-day intervals (including AM/PM splits & updated bank details)', async () => {
+    const soc = await createSociety({ societyNameTa: 'பால் சங்கம்', societyNameEn: 'Aavin MPCS' });
+    const fy = await createFinancialYear(2026, 0, soc.id!);
+
+    const m1 = await createMember({
+      societyId: soc.id!,
+      memberNo: '001',
+      name: 'Arjun',
+      bankName: 'SBI',
+      bankAccountNo: '111122223333',
+      ifscCode: 'SBIN0000101',
+    });
+    const m2 = await createMember({ societyId: soc.id!, memberNo: '002', name: 'Meena' });
+
+    const setDay = async (date: string, rows: any[], extraLegacyLitres = 0, extraLegacyAmt = 0) => {
+      const entry = await db.dayEntries.where({ financialYearId: fy.id!, date }).first();
+      await saveDayEntryWithHeads(
+        {
+          ...entry!,
+          milkPurchaseLitres: extraLegacyLitres,
+          milkPurchaseAmount: extraLegacyAmt,
+          memberPurchases: rows,
+        },
+        {}
+      );
+    };
+
+    // Day 1 (2026-04-01): m1 morning + evening; m2 once
+    await setDay('2026-04-01', [
+      { id: 'd1a', memberId: m1.id, memberNo: '001', memberName: 'Arjun', litres: 10, amount: 350 },
+      { id: 'd1b', memberId: m1.id, memberNo: '001', memberName: 'Arjun', litres: 8.5, amount: 297.5 },
+      { id: 'd1c', memberId: m2.id, memberNo: '002', memberName: 'Meena', litres: 6, amount: 210 },
+    ]);
+    // Day 7 (2026-04-07)
+    await setDay('2026-04-07', [
+      { id: 'd7a', memberId: m1.id, memberNo: '001', memberName: 'Arjun', litres: 5, amount: 175 },
+    ]);
+    // Day 10 (2026-04-10)
+    await setDay('2026-04-10', [
+      { id: 'd10a', memberId: m2.id, memberNo: '002', memberName: 'Meena', litres: 14, amount: 490 },
+    ], 3, 100);
+    // Day 14 (2026-04-14)
+    await setDay('2026-04-14', [
+      { id: 'd14a', memberId: m1.id, memberNo: '001', memberName: 'Arjun', litres: 20, amount: 700 },
+    ]);
+    // Cross-month Day 1 (2026-05-02) for testing 15-day cross-month interval
+    await setDay('2026-05-02', [
+      { id: 'm5a', memberId: m2.id, memberNo: '002', memberName: 'Meena', litres: 11, amount: 385 },
+    ]);
+
+    // Update m2's bank account later and verify report picks up latest bank details
+    await updateMember(m2.id!, { bankName: 'Indian Bank', bankAccountNo: '99001122', ifscCode: 'IDIB000A001' });
+
+    // 7-day cycle: 2026-04-01 .. 2026-04-07
+    const r7 = await getMemberPurchaseReport(soc.id!, '2026-04-01', addDaysToDate('2026-04-01', 6));
+    expect(r7.intervalDays).toBe(7);
+    expect(r7.totalMembers).toBe(2);
+    expect(r7.totalLitres).toBe(29.5); // (10+8.5+5) + 6
+    expect(r7.totalAmount).toBe(1032.5);
+    expect(r7.rows[0].activeDays).toBe(2);
+    expect(r7.rows[0].entriesCount).toBe(3);
+
+    // 10-day cycle: 2026-04-01 .. 2026-04-10
+    const r10 = await getMemberPurchaseReport(soc.id!, '2026-04-01', addDaysToDate('2026-04-01', 9));
+    expect(r10.intervalDays).toBe(10);
+    expect(r10.totalLitres).toBe(43.5);
+    expect(r10.totalAmount).toBe(1522.5);
+    expect(r10.unassignedLitres).toBe(3);
+    expect(r10.unassignedAmount).toBe(100);
+    const meena10 = r10.rows.find(r => r.memberNo === '002')!;
+    expect(meena10.totalLitres).toBe(20);
+    expect(meena10.totalAmount).toBe(700);
+    expect(meena10.bankAccountNo).toBe('99001122');
+
+    // 15-day cycle: 2026-04-01 .. 2026-04-15
+    const r15 = await getMemberPurchaseReport(soc.id!, '2026-04-01', addDaysToDate('2026-04-01', 14));
+    expect(r15.intervalDays).toBe(15);
+    expect(r15.totalLitres).toBe(63.5);
+    expect(r15.totalAmount).toBe(2222.5);
+
+    // Cross-month 15-day interval (2026-04-20 .. 2026-05-04)
+    const crossStart = '2026-04-20';
+    const crossEnd = addDaysToDate(crossStart, 14);
+    expect(getInclusiveDaysCount(crossStart, crossEnd)).toBe(15);
+    const rCross = await getMemberPurchaseReport(soc.id!, crossStart, crossEnd);
+    expect(rCross.totalMembers).toBe(1);
+    expect(rCross.totalLitres).toBe(11);
+    expect(rCross.totalAmount).toBe(385);
+
+    const csv = exportMemberReportToCsv(r10, 'en');
+    expect(csv).toContain('001');
+    expect(csv).toContain('Arjun');
+    expect(csv).toContain('99001122');
+    expect(csv).toContain('1522.50');
+  });
+
+  // Test Case 22: Backup & Restore preserves members and daily member milk collections
+  it('TC22: JSON Backup and Restore preserves society members and member collection rows', async () => {
+    const soc = await createSociety({ societyNameTa: 'காப்பு சங்கம்', societyNameEn: 'Backup Soc' });
+    const fy = await createFinancialYear(2026, 1000, soc.id!);
+    const m = await createMember({
+      societyId: soc.id!,
+      memberNo: '55',
+      name: 'Velu',
+      bankAccountNo: '555666777',
+    });
+
+    const day1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+    await saveDayEntryWithHeads(
+      {
+        ...day1!,
+        memberPurchases: [{ id: 'mp55', memberId: m.id, memberNo: '55', memberName: 'Velu', litres: 15, amount: 525 }],
+      },
+      {}
+    );
+
+    const backupJson = await createFullBackup();
+    await db.members.clear();
+    await db.dayEntries.clear();
+    await db.financialYears.clear();
+
+    await restoreBackup(backupJson);
+    const restoredMembers = await getMembersForSociety(soc.id!);
+    expect(restoredMembers.length).toBe(1);
+    expect(restoredMembers[0].bankAccountNo).toBe('555666777');
+
+    const restoredReport = await getMemberPurchaseReport(soc.id!, '2026-04-01', '2026-04-10');
+    expect(restoredReport.totalLitres).toBe(15);
+    expect(restoredReport.totalAmount).toBe(525);
+  });
+
+  // Test Case 23: Full audit-year per-head date & amount entries and CSV audit exports
+  it('TC23: Annual summary includes chronological date & amount details for every Credit and Debit head', async () => {
+    const soc = await createSociety({ societyNameTa: 'தணிக்கை சங்கம்', societyNameEn: 'Audit Soc' });
+    const fy = await createFinancialYear(2026, 20000, soc.id!);
+
+    const saveDateHeads = async (
+      date: string,
+      heads: Record<string, { amount: number; description?: string }>
+    ) => {
+      const entry = await db.dayEntries.where({ financialYearId: fy.id!, date }).first();
+      await saveDayEntryWithHeads(entry!, heads);
+    };
+
+    // Enter transactions out of chronological order (March -> April -> August)
+    await saveDateHeads('2027-03-15', {
+      C01: { amount: 2100 },
+      D05: { amount: 4500, description: 'March staff salary' },
+      D29: { amount: 300, description: 'Audit stationery' },
+    });
+    await saveDateHeads('2026-04-05', {
+      C01: { amount: 1500 },
+      D01: { amount: 8000 },
+      D05: { amount: 4500, description: 'April staff salary' },
+      C17: { amount: 500, description: 'Old bags' },
+      C17_2: { amount: 250, description: 'Scrap' },
+    });
+    await saveDateHeads('2026-08-20', {
+      C02: { amount: 1800, description: 'Cattle feed batch 2' },
+      D13: { amount: 640, description: 'EB bill August' },
+    });
+
+    const annual = await getAnnualReportData(fy.id!);
+
+    // C01 has 2 dated entries sorted chronologically across the full audit year
+    const c01 = annual.creditSummaries.find(s => s.head.code === 'C01')!;
+    expect(c01.annualTotal).toBe(3600);
+    expect(c01.entriesCount).toBe(2);
+    expect(c01.entries.map(e => [e.date, e.amount])).toEqual([
+      ['2026-04-05', 1500],
+      ['2027-03-15', 2100],
+    ]);
+
+    // C17 aggregates C17 & C17_2 with exact dates, amounts & sub-codes
+    const c17 = annual.creditSummaries.find(s => s.head.code === 'C17')!;
+    expect(c17.annualTotal).toBe(750);
+    expect(c17.entries.length).toBe(2);
+    expect(c17.entries.map(e => e.headCode)).toEqual(['C17', 'C17_2']);
+
+    // D05 has April & March salary entries sorted chronologically
+    const d05 = annual.debitSummaries.find(s => s.head.code === 'D05')!;
+    expect(d05.annualTotal).toBe(9000);
+    expect(d05.entries.map(e => e.date)).toEqual(['2026-04-05', '2027-03-15']);
+
+    const headCsv = exportHeadDetailToCsv(annual.financialYear.name, d05, 'en');
+    expect(headCsv).toContain('2026-04-05');
+    expect(headCsv).toContain('2027-03-15');
+    expect(headCsv).toContain('9000.00');
+
+    const debitCatCsv = exportCategoryHeadsDetailToCsv(
+      annual.financialYear.name,
+      annual.debitSummaries,
+      'debit',
+      'en'
+    );
+    expect(debitCatCsv).toContain('D01');
+    expect(debitCatCsv).toContain('8000.00');
+    expect(debitCatCsv).toContain('D13');
+    expect(debitCatCsv).toContain('EB bill August');
+    expect(debitCatCsv).toContain('17940.00'); // 8000 + 9000 + 640 + 300
   });
 });
 
