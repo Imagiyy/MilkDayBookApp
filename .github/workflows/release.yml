@@ -88,9 +88,14 @@ jobs:
       - name: Build Windows Lite (NSIS)
         shell: pwsh
         run: |
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) {
+          $ebNsis = Get-ChildItem -Path "$env:LOCALAPPDATA\electron-builder\Cache\nsis" -Filter "makensis.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if ($ebNsis) {
+            $makensis = $ebNsis
+          } elseif (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          } else {
             choco install nsis -y
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           }
           & $makensis build/build_lite.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -116,16 +121,21 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
-      - uses: android-actions/setup-android@v3
       - run: npm ci
       - run: node scripts/update-readme-release-meta.mjs --sync-version "${{ needs.test.outputs.version }}"
       - run: npm run build
       - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Accept Android SDK licenses & assemble APK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Stage APK
         run: |
           mkdir -p staged-android
