@@ -42,8 +42,8 @@ jobs:
             VER=$(node -p "require('./package.json').version")
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          npm test | tee vitest.log
-          TEST_COUNT=$(grep -oE 'Tests +[0-9]+ +passed' vitest.log | grep -oE '[0-9]+' | head -n1 || echo "")
+          NO_COLOR=1 npm test | tee vitest.log
+          TEST_COUNT=$(sed -E 's/\x1B\[[0-9;]*[mK]//g' vitest.log | grep -oE 'Tests[[:space:]]+[0-9]+[[:space:]]+passed' | grep -oE '[0-9]+' | head -n1 || echo "")
           echo "count=${TEST_COUNT}" >> "$GITHUB_OUTPUT"
     outputs:
       test_count: ${{ steps.vitest.outputs.count }}
