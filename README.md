@@ -3,12 +3,12 @@
 
 Offline-first desktop and Android accounting suite built with Electron, React, TypeScript, Dexie.js, and Capacitor for Primary Milk Producers Cooperative Societies (MPCS).
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.0)
+[![Version](https://img.shields.io/badge/Version-v1.1.1-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.1)
 [![Visibility](https://img.shields.io/badge/Repo-Private%20Source-334155?style=for-the-badge)](#license--contact)
-[![Tests](https://img.shields.io/badge/Vitest-30%20Passing-0f766e?style=for-the-badge)](#quickstart)
+[![Tests](https://img.shields.io/badge/Vitest-33%20Passing-0f766e?style=for-the-badge)](#quickstart)
 [![License](https://img.shields.io/badge/Copyright-Imagiyy%202026-475569?style=for-the-badge)](#license--contact)
 
-![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.1.0/milk-day-book-hero.png)
+![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.1.1/milk-day-book-hero.png)
 
 ---
 
@@ -21,7 +21,7 @@ Prerequisites: **Node.js ≥ 22** and **npm ≥ 9**.
 git clone https://github.com/Imagiyy/MilkDayBookApp.git
 cd MilkDayBookApp && npm install
 
-# 2. Run unit test suite (30 tests across ledger, members, audit & formula engine)
+# 2. Run unit test suite (33 tests across ledger, members, audit & formula engine)
 npm test
 
 # 3. Launch live development Desktop app (Vite + Electron)
@@ -81,7 +81,7 @@ milkdaybook/
 
 ```bash
 npm run build                 # Type-check & production Vite bundle into dist/
-npm test                      # Run all 30 unit tests via Vitest
+npm test                      # Run all 33 unit tests via Vitest
 npm run desktop               # Build & launch local Electron bundle
 npm run desktop:build:linux   # Build AppImage, .deb, and .tar.gz into release-desktop/
 npm run desktop:build:win     # Build Windows Portable & guided NSIS Setup (.exe)
@@ -100,5 +100,5 @@ npm run build:apk             # Sync Capacitor assets & assemble debug APK into 
 ## 📄 License & Contact
 
 **All Rights Reserved © 2026 Imagiyy** (`package.json` marked `"private": true`).  
-Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop-Android](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.0).  
+Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop-Android](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.1).  
 **Maintainer:** Imagiyy · **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)
