@@ -16,11 +16,16 @@ import {
   deleteMember,
   getMembersForSociety,
   getMemberPurchaseReport,
+  getSocietyBankAccounts,
+  syncSocietyBankFields,
+  buildMemberIncentiveReport,
+  getMemberIncentiveReport,
 } from '../data/db';
 import {
   createFullBackup,
   restoreBackup,
   exportMemberReportToCsv,
+  exportMemberIncentiveToCsv,
   exportHeadDetailToCsv,
   exportCategoryHeadsDetailToCsv,
 } from '../utils/exportUtils';
@@ -30,8 +35,12 @@ import {
   generateDatesForFinancialYear,
   addDaysToDate,
   getInclusiveDaysCount,
+  getMonthRange,
+  isFullCalendarMonth,
+  getFinancialYearMonths,
 } from '../utils/dateUtils';
 import { Decimal, formatCurrency } from '../utils/decimal';
+import { uint8ArrayToBase64, normalizeMimeType } from '../utils/fileDownload';
 
 describe('Milk Producers Cooperative Society Day Book Tests', () => {
   beforeEach(async () => {
@@ -721,6 +730,223 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(debitCatCsv).toContain('D13');
     expect(debitCatCsv).toContain('EB bill August');
     expect(debitCatCsv).toContain('17940.00'); // 8000 + 9000 + 640 + 300
+  });
+
+  // Test Case 24: Society Bank Accounts persistence, normalization, backup/restore & report reflection
+  it('TC24: Society Bank Accounts (bank, branch, accountNo, IFSC) persist, normalize, and reflect in member reports', async () => {
+    const soc = await createSociety({
+      societyNameTa: 'வங்கி சங்கம்',
+      societyNameEn: 'Bank Test MPCS',
+      bankAccounts: [
+        {
+          id: 'b1',
+          bankName: '  State Bank of India ',
+          branchName: ' Pollachi Main ',
+          accountNo: ' 30001234567 ',
+          ifscCode: ' sbin0000891 ',
+        },
+        {
+          id: 'b2',
+          bankName: 'Coimbatore DCCB',
+          branchName: 'Kinathukadavu',
+          accountNo: '40009876543',
+          ifscCode: 'tnsc0010500',
+        },
+      ],
+    });
+
+    const accounts = getSocietyBankAccounts(soc);
+    expect(accounts.length).toBe(2);
+    expect(accounts[0].bankName).toBe('State Bank of India');
+    expect(accounts[0].branchName).toBe('Pollachi Main');
+    expect(accounts[0].accountNo).toBe('30001234567');
+    expect(accounts[0].ifscCode).toBe('SBIN0000891');
+    expect(accounts[1].ifscCode).toBe('TNSC0010500');
+
+    // Legacy single-field fallback works even without bankAccounts array
+    const legacyAccounts = getSocietyBankAccounts({
+      societyNameTa: 'Legacy',
+      societyNameEn: 'Legacy',
+      registrationNumber: '',
+      addressTa: '',
+      addressEn: '',
+      secretaryName: '',
+      presidentName: '',
+      contactNumber: '',
+      usePin: false,
+      bankName: 'Indian Bank',
+      bankBranch: 'Salem',
+      bankAccountNo: '9988776655',
+      ifscCode: 'idib000s001',
+    });
+    expect(legacyAccounts.length).toBe(1);
+    expect(legacyAccounts[0].branchName).toBe('Salem');
+    expect(legacyAccounts[0].ifscCode).toBe('IDIB000S001');
+
+    // Sync keeps top-level primary fields aligned with bankAccounts[0]
+    const synced = syncSocietyBankFields({
+      ...soc,
+      bankAccounts: [accounts[1]],
+    });
+    expect(synced.bankName).toBe('Coimbatore DCCB');
+    expect(synced.bankBranch).toBe('Kinathukadavu');
+    expect(synced.bankAccountNo).toBe('40009876543');
+    expect(synced.ifscCode).toBe('TNSC0010500');
+
+    // Member report includes society with bank accounts
+    await createFinancialYear(2026, 0, soc.id!);
+    const report = await getMemberPurchaseReport(soc.id!, '2026-04-01', '2026-04-30');
+    expect(getSocietyBankAccounts(report.society).length).toBe(2);
+
+    // Backup & restore retains society bank accounts
+    const backup = await createFullBackup();
+    await db.societySettings.clear();
+    await restoreBackup(backup);
+    const restoredSoc = await db.societySettings.get(soc.id!);
+    expect(getSocietyBankAccounts(restoredSoc).length).toBe(2);
+    expect(getSocietyBankAccounts(restoredSoc)[0].ifscCode).toBe('SBIN0000891');
+  });
+
+  // Test Case 25: Month-wise & periodic Member Incentive Payout calculation and CSV export
+  it('TC25: Computes month-wise and custom-period member incentive payouts from poured litres & common per-litre rate', async () => {
+    const aprilRange = getMonthRange('2026-04');
+    expect(aprilRange).toEqual({ fromDate: '2026-04-01', toDate: '2026-04-30' });
+    expect(isFullCalendarMonth(aprilRange.fromDate, aprilRange.toDate)).toBe(true);
+    expect(isFullCalendarMonth('2026-04-01', '2026-04-15')).toBe(false);
+
+    // Leap Feb 2028 in FY 2027-28
+    expect(getMonthRange('2028-02')).toEqual({ fromDate: '2028-02-01', toDate: '2028-02-29' });
+    const fyMonths = getFinancialYearMonths(2026, 'en');
+    expect(fyMonths.length).toBe(12);
+    expect(fyMonths[0].monthKey).toBe('2026-04');
+    expect(fyMonths[11].monthKey).toBe('2027-03');
+
+    const soc = await createSociety({
+      societyNameTa: 'ஊக்கத்தொகை சங்கம்',
+      societyNameEn: 'Incentive MPCS',
+      bankName: 'IOB',
+      bankBranch: 'Erode',
+      bankAccountNo: '1020304050',
+      ifscCode: 'IOBA0000123',
+    });
+    const fy = await createFinancialYear(2026, 0, soc.id!);
+
+    const m1 = await createMember({
+      societyId: soc.id!,
+      memberNo: '01',
+      name: 'Karthik',
+      bankName: 'SBI',
+      bankAccountNo: '111222333444',
+      ifscCode: 'SBIN0000111',
+    });
+    const m2 = await createMember({
+      societyId: soc.id!,
+      memberNo: '02',
+      name: 'Devi',
+      bankName: 'Indian Bank',
+      bankAccountNo: '555666777888',
+      ifscCode: 'IDIB0000222',
+    });
+
+    const saveCollection = async (date: string, memberRows: any[], legacyLitres = 0, legacyAmt = 0) => {
+      const entry = await db.dayEntries.where({ financialYearId: fy.id!, date }).first();
+      await saveDayEntryWithHeads(
+        {
+          ...entry!,
+          milkPurchaseLitres: legacyLitres,
+          milkPurchaseAmount: legacyAmt,
+          memberPurchases: memberRows,
+        },
+        {}
+      );
+    };
+
+    await saveCollection(
+      '2026-04-05',
+      [
+        { id: 'c1', memberId: m1.id, memberNo: '01', memberName: 'Karthik', litres: 25.5, amount: 892.5 },
+        { id: 'c2', memberId: m2.id, memberNo: '02', memberName: 'Devi', litres: 14.25, amount: 498.75 },
+      ],
+      10,
+      350
+    );
+    await saveCollection('2026-04-22', [
+      { id: 'c3', memberId: m1.id, memberNo: '01', memberName: 'Karthik', litres: 10.25, amount: 358.75 },
+    ]);
+    // Outside April (May 2026) - must not leak into April monthly incentive
+    await saveCollection('2026-05-03', [
+      { id: 'c4', memberId: m2.id, memberNo: '02', memberName: 'Devi', litres: 50, amount: 1750 },
+    ]);
+
+    await expect(
+      getMemberIncentiveReport(soc.id!, aprilRange.fromDate, aprilRange.toDate, 0)
+    ).rejects.toThrow(/positive incentive/i);
+
+    const incApril = await getMemberIncentiveReport(
+      soc.id!,
+      aprilRange.fromDate,
+      aprilRange.toDate,
+      2.5
+    );
+
+    expect(incApril.totalMembers).toBe(2);
+    expect(incApril.incentivePerLitre).toBe(2.5);
+    expect(incApril.totalLitres).toBe(50); // Karthik 35.75 + Devi 14.25
+    expect(incApril.unassignedLitres).toBe(10); // Excluded from individual member payout
+
+    const karthik = incApril.rows.find(r => r.memberNo === '01')!;
+    const devi = incApril.rows.find(r => r.memberNo === '02')!;
+    expect(karthik.totalLitres).toBe(35.75);
+    expect(karthik.incentiveAmount).toBe(89.38); // 35.75 * 2.5 = 89.375 -> 89.38
+    expect(devi.totalLitres).toBe(14.25);
+    expect(devi.incentiveAmount).toBe(35.63); // 14.25 * 2.5 = 35.625 -> 35.63
+    expect(incApril.totalIncentiveAmount).toBe(125.01); // 89.38 + 35.63 exact table sum
+
+    // Verify CSV contains separated Bank Name, Account No, IFSC Code & Incentive columns
+    const csv = exportMemberIncentiveToCsv(incApril, 'en');
+    expect(csv).toContain('Bank Name');
+    expect(csv).toContain('Account No');
+    expect(csv).toContain('IFSC Code');
+    expect(csv).toContain('111222333444');
+    expect(csv).toContain('SBIN0000111');
+    expect(csv).toContain('89.38');
+    expect(csv).toContain('125.01');
+
+    // Pure builder with zero rate returns zero incentives cleanly
+    const baseReport = await getMemberPurchaseReport(soc.id!, aprilRange.fromDate, aprilRange.toDate);
+    const zeroInc = buildMemberIncentiveReport(baseReport, 0);
+    expect(zeroInc.totalIncentiveAmount).toBe(0);
+  });
+
+  // Test Case 26: Binary & UTF-8 Tamil base64 encoding + MIME normalization for Android Downloads
+  it('TC26: File download helpers preserve UTF-8 Tamil + BOM, multi-chunk binary payloads, and normalize MIME types', () => {
+    expect(normalizeMimeType('text/csv;charset=utf-8;', 'Member_Disbursement.csv')).toBe('text/csv');
+    expect(normalizeMimeType('', 'Report.pdf')).toBe('application/pdf');
+    expect(normalizeMimeType('application/json', 'Backup.json')).toBe('application/json');
+
+    // Multi-chunk binary payload (> 16KB chunk size) round-trips identically
+    const largeBytes = new Uint8Array(40000);
+    for (let i = 0; i < largeBytes.length; i++) {
+      largeBytes[i] = (i * 31) & 0xff;
+    }
+    const b64Large = uint8ArrayToBase64(largeBytes);
+    const decodedBin = atob(b64Large);
+    expect(decodedBin.length).toBe(largeBytes.length);
+    expect(decodedBin.charCodeAt(0)).toBe(largeBytes[0]);
+    expect(decodedBin.charCodeAt(39999)).toBe(largeBytes[39999]);
+
+    // UTF-8 BOM + Tamil script round-trip
+    const tamilCsv = '\uFEFFவ.எண்,பெயர்\n1,முத்துக்குமார்';
+    const utf8Bytes = new TextEncoder().encode(tamilCsv);
+    const b64Tamil = uint8ArrayToBase64(utf8Bytes);
+    const tamilBin = atob(b64Tamil);
+    const decodedBytes = new Uint8Array(tamilBin.length);
+    for (let i = 0; i < tamilBin.length; i++) {
+      decodedBytes[i] = tamilBin.charCodeAt(i);
+    }
+    expect(Array.from(decodedBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const roundTripped = new TextDecoder('utf-8', { ignoreBOM: true }).decode(decodedBytes);
+    expect(roundTripped).toBe(tamilCsv);
   });
 });
 

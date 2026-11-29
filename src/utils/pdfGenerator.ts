@@ -4,12 +4,15 @@ import {
   AnnualReportData,
   DayEntry,
   SocietySettings,
+  SocietyBankAccount,
   MemberPurchaseReport,
+  MemberIncentiveReport,
   HeadSummary,
 } from '../types';
 import { formatCurrency, formatLitres, Decimal } from './decimal';
-import { getMilkTotals } from '../data/db';
-import { formatDateShort } from './dateUtils';
+import { getMilkTotals, getSocietyBankAccounts } from '../data/db';
+import { formatDateShort, formatMonthYearLabel, isFullCalendarMonth } from './dateUtils';
+import { isAndroidNative, saveBinaryToDownloads, DownloadResult } from './fileDownload';
 import maruthamRegularDataUrl from '../assets/fonts/TAU-Marutham.ttf?inline';
 import maruthamBoldDataUrl from '../assets/fonts/TAU-Marutham-Bold.ttf?inline';
 
@@ -251,12 +254,15 @@ class BorderedA4DocumentBuilder {
       container.appendChild(h);
     }
 
+    const isWide = columns.length >= 8;
+    const cellPadding = isWide ? '3px 4px 5px 4px' : '3px 7px 6px 7px';
+
     const table = document.createElement('table');
     table.style.cssText = `
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      font-size: 9.5px;
+      font-size: ${isWide ? '8.5px' : '9.5px'};
       line-height: 1.45;
       border: 1px solid #94a3b8;
     `;
@@ -278,7 +284,7 @@ class BorderedA4DocumentBuilder {
         color: #ffffff;
         font-weight: 700;
         border: 1px solid #94a3b8;
-        padding: 3px 7px 6px 7px;
+        padding: ${cellPadding};
         text-align: ${c.align || 'left'};
         word-wrap: break-word;
         overflow-wrap: break-word;
@@ -307,6 +313,8 @@ class BorderedA4DocumentBuilder {
     const bg = options?.bg || '#ffffff';
     const color = options?.color || '#0f172a';
     const weight = options?.bold ? '700' : '400';
+    const isWide = columns.length >= 8;
+    const cellPadding = isWide ? '3px 4px 5px 4px' : '3px 7px 6px 7px';
     tr.style.cssText = `background: ${bg}; color: ${color}; font-weight: ${weight};`;
 
     cells.forEach((cellHtml, idx) => {
@@ -318,7 +326,7 @@ class BorderedA4DocumentBuilder {
         color: ${color};
         font-weight: ${weight};
         border: 1px solid #cbd5e1;
-        padding: 3px 7px 6px 7px;
+        padding: ${cellPadding};
         text-align: ${col?.align || 'left'};
         vertical-align: middle;
         word-wrap: break-word;
@@ -399,7 +407,7 @@ class BorderedA4DocumentBuilder {
     }
   }
 
-  async savePdf(fileName: string): Promise<void> {
+  async savePdf(fileName: string): Promise<DownloadResult> {
     try {
       const total = this.pages.length;
       this.pages.forEach((p, idx) => {
@@ -428,7 +436,17 @@ class BorderedA4DocumentBuilder {
         doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
       }
 
+      if (isAndroidNative()) {
+        const pdfBytes = new Uint8Array(doc.output('arraybuffer'));
+        return await saveBinaryToDownloads(pdfBytes, fileName, 'application/pdf');
+      }
+
       doc.save(fileName);
+      return {
+        savedFileName: fileName,
+        location: 'browser',
+        folder: 'Downloads',
+      };
     } finally {
       if (this.sandbox.parentNode) {
         this.sandbox.parentNode.removeChild(this.sandbox);
@@ -515,7 +533,7 @@ export async function generateDailyDayBookPdf(
   creditHeadsList: { code: string; nameEn: string; nameTa: string }[],
   debitHeadsList: { code: string; nameEn: string; nameTa: string }[],
   lang: 'ta' | 'en' = 'en'
-): Promise<void> {
+): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
   const sheetTitle = lang === 'ta'
@@ -805,7 +823,7 @@ export async function generateDailyDayBookPdf(
   // Signatures kept strictly inside borders
   builder.addHtmlBlock(buildSignaturesBlockHtml(society, lang));
 
-  await builder.savePdf(`DayBook_${entry.date}.pdf`);
+  return await builder.savePdf(`DayBook_${entry.date}.pdf`);
 }
 
 /**
@@ -815,7 +833,7 @@ export async function generateDailyDayBookPdf(
 export async function generateAnnualReportPdf(
   report: AnnualReportData,
   lang: 'ta' | 'en' = 'en'
-): Promise<void> {
+): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
   const heading = lang === 'ta'
@@ -1038,7 +1056,7 @@ export async function generateAnnualReportPdf(
   // Signatures inside bordered frame
   builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
 
-  await builder.savePdf(`AnnualReport_${report.financialYear.name}.pdf`);
+  return await builder.savePdf(`AnnualReport_${report.financialYear.name}.pdf`);
 }
 
 function addCategoryHeadDetailLedgers(
@@ -1121,7 +1139,7 @@ export async function generateHeadDetailPdf(
   report: AnnualReportData,
   summary: HeadSummary,
   lang: 'ta' | 'en' = 'en'
-): Promise<void> {
+): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
   const isCredit = summary.head.category === 'credit';
@@ -1223,7 +1241,7 @@ export async function generateHeadDetailPdf(
   });
 
   builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
-  await builder.savePdf(`HeadAudit_${summary.head.code}_${report.financialYear.name}.pdf`);
+  return await builder.savePdf(`HeadAudit_${summary.head.code}_${report.financialYear.name}.pdf`);
 }
 
 /**
@@ -1233,7 +1251,7 @@ export async function generateCategoryHeadsDetailPdf(
   report: AnnualReportData,
   category: 'credit' | 'debit',
   lang: 'ta' | 'en' = 'en'
-): Promise<void> {
+): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
   const isCredit = category === 'credit';
@@ -1301,9 +1319,80 @@ export async function generateCategoryHeadsDetailPdf(
   addCategoryHeadDetailLedgers(builder, summaries, category, lang);
   builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
 
-  await builder.savePdf(
+  return await builder.savePdf(
     `${isCredit ? 'Credit' : 'Debit'}_AuditLedger_${report.financialYear.name}.pdf`
   );
+}
+
+function addSocietyBankAccountsTable(
+  builder: BorderedA4DocumentBuilder,
+  society: SocietySettings | undefined,
+  lang: 'ta' | 'en',
+  selectedAccounts?: SocietyBankAccount[]
+): SocietyBankAccount[] {
+  const accounts =
+    selectedAccounts && selectedAccounts.length > 0
+      ? selectedAccounts
+      : getSocietyBankAccounts(society);
+
+  const rows =
+    accounts.length > 0
+      ? accounts.map((acc, idx) => ({
+          cells: [
+            escapeHtml(acc.bankName || '-'),
+            escapeHtml(acc.branchName || '-'),
+            escapeHtml(acc.accountNo || '-'),
+            escapeHtml(acc.ifscCode || '-'),
+          ],
+          bg: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
+        }))
+      : [
+          {
+            cells: ['-', '-', '-', '-'],
+            bg: '#f8fafc',
+          },
+        ];
+
+  builder.addPaginatedTable({
+    title:
+      lang === 'ta'
+        ? 'சங்கத்தின் வங்கி கணக்கு விவரம் (Society Bank Account)'
+        : 'Society Bank Account Details (Source Account)',
+    titleColor: '#0f766e',
+    headerBg: '#0f766e',
+    columns: [
+      { label: lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name', widthPct: 28, align: 'left' },
+      { label: lang === 'ta' ? 'கிளை' : 'Branch', widthPct: 24, align: 'left' },
+      { label: lang === 'ta' ? 'கணக்கு எண்' : 'Account Number', widthPct: 28, align: 'left' },
+      { label: lang === 'ta' ? 'IFSC எண்' : 'IFSC Code', widthPct: 20, align: 'left' },
+    ],
+    rows,
+  });
+
+  return accounts;
+}
+
+function formatSocietyBankSummaryLine(accounts: SocietyBankAccount[], lang: 'ta' | 'en'): string {
+  if (accounts.length === 0) return '';
+  const formatted = accounts
+    .map(acc => {
+      const bankBranch = [acc.bankName, acc.branchName ? `(${acc.branchName})` : '']
+        .filter(Boolean)
+        .join(' ');
+      return [
+        bankBranch,
+        acc.accountNo ? `A/C: ${acc.accountNo}` : '',
+        acc.ifscCode ? `IFSC: ${acc.ifscCode}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    })
+    .filter(Boolean)
+    .join(' | ');
+
+  if (!formatted) return '';
+  const prefix = lang === 'ta' ? 'சங்க வங்கி கணக்கு' : 'Society Bank A/C';
+  return `<div style="margin-top: 3px; font-weight: 700; color: #0f766e;">${escapeHtml(prefix)}: ${escapeHtml(formatted)}</div>`;
 }
 
 /**
@@ -1313,8 +1402,9 @@ export async function generateCategoryHeadsDetailPdf(
 export async function generateMemberDisbursementPdf(
   report: MemberPurchaseReport,
   lang: 'ta' | 'en' = 'en',
-  intervalLabel?: string
-): Promise<void> {
+  intervalLabel?: string,
+  selectedSocietyBankAccounts?: SocietyBankAccount[]
+): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
   const fromDisplay = formatDateShort(report.fromDate);
@@ -1339,7 +1429,15 @@ export async function generateMemberDisbursementPdf(
     lang
   );
 
-  // 1. Disbursement Period Summary Table
+  // 1. Society Bank Account Details (from Society Profile)
+  const usedSocietyBanks = addSocietyBankAccountsTable(
+    builder,
+    report.society,
+    lang,
+    selectedSocietyBankAccounts
+  );
+
+  // 2. Disbursement Period Summary Table
   builder.addPaginatedTable({
     title: lang === 'ta' ? 'பட்டுவாடா கால சுருக்கம் (Disbursement Summary)' : 'Disbursement Period Summary',
     titleColor: '#0e7490',
@@ -1380,27 +1478,23 @@ export async function generateMemberDisbursementPdf(
     ],
   });
 
-  // 2. Member-wise Aggregated Bank Disbursement Schedule
+  // 3. Member-wise Aggregated Bank Disbursement Schedule (Bank Name, Account No, IFSC in separate columns)
   const memberRows =
     report.rows.length > 0
-      ? report.rows.map((r, i) => {
-          const bankParts = [r.bankName, r.bankAccountNo ? `A/C: ${r.bankAccountNo}` : '', r.ifscCode ? `IFSC: ${r.ifscCode}` : '']
-            .filter((part): part is string => Boolean(part))
-            .map(escapeHtml)
-            .join('<br/>');
-          return {
-            cells: [
-              escapeHtml(String(i + 1)),
-              escapeHtml(r.memberNo),
-              escapeHtml(r.memberName),
-              bankParts || '<span style="color:#94a3b8;">-</span>',
-              escapeHtml(String(r.activeDays)),
-              escapeHtml(formatLitres(r.totalLitres)),
-              escapeHtml(formatCurrency(r.totalAmount)),
-            ],
-            bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
-          };
-        })
+      ? report.rows.map((r, i) => ({
+          cells: [
+            escapeHtml(String(i + 1)),
+            escapeHtml(r.memberNo),
+            escapeHtml(r.memberName),
+            escapeHtml(r.bankName || '-'),
+            escapeHtml(r.bankAccountNo || '-'),
+            escapeHtml(r.ifscCode || '-'),
+            escapeHtml(String(r.activeDays)),
+            escapeHtml(formatLitres(r.totalLitres)),
+            escapeHtml(formatCurrency(r.totalAmount)),
+          ],
+          bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+        }))
       : [
           {
             cells: [
@@ -1411,6 +1505,8 @@ export async function generateMemberDisbursementPdf(
                   ? 'இந்தக் காலத்தில் உறுப்பினர் பால் கொள்முதல் பதிவுகள் இல்லை'
                   : 'No member milk purchases recorded for this interval'
               ),
+              '-',
+              '-',
               '-',
               '0',
               escapeHtml(formatLitres(0)),
@@ -1431,13 +1527,15 @@ export async function generateMemberDisbursementPdf(
     titleColor: '#15803d',
     headerBg: '#15803d',
     columns: [
-      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 7, align: 'center' },
-      { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 11, align: 'center' },
-      { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 26, align: 'left' },
-      { label: lang === 'ta' ? 'வங்கி கணக்கு / IFSC' : 'Bank Account / IFSC', widthPct: 24, align: 'left' },
-      { label: lang === 'ta' ? 'நாள்' : 'Days', widthPct: 6, align: 'center' },
-      { label: lang === 'ta' ? 'பால் (லி.)' : 'Qty (L)', widthPct: 12, align: 'right' },
-      { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Payable (₹)', widthPct: 14, align: 'right' },
+      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 5, align: 'center' },
+      { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 7, align: 'center' },
+      { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 18, align: 'left' },
+      { label: lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name', widthPct: 13, align: 'left' },
+      { label: lang === 'ta' ? 'கணக்கு எண்' : 'Account No', widthPct: 16, align: 'left' },
+      { label: lang === 'ta' ? 'IFSC' : 'IFSC Code', widthPct: 13, align: 'left' },
+      { label: lang === 'ta' ? 'நாள்' : 'Days', widthPct: 5, align: 'center' },
+      { label: lang === 'ta' ? 'பால் (லி.)' : 'Qty (L)', widthPct: 10, align: 'right' },
+      { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Payable (₹)', widthPct: 13, align: 'right' },
     ],
     rows: memberRows,
     footerRow: {
@@ -1445,6 +1543,8 @@ export async function generateMemberDisbursementPdf(
         '',
         escapeHtml(String(report.totalMembers)),
         escapeHtml(lang === 'ta' ? 'மொத்தம் (Grand Total)' : 'Grand Total Payable'),
+        '',
+        '',
         '',
         escapeHtml(String(report.totalEntries)),
         escapeHtml(formatLitres(report.totalLitres)),
@@ -1473,10 +1573,220 @@ export async function generateMemberDisbursementPdf(
           ? `மேற்கண்ட ${report.totalMembers} உறுப்பினர்களுக்கு மொத்தம் ${formatCurrency(report.totalAmount)} (${formatLitres(report.totalLitres)}) வங்கி மூலம் பட்டுவாடா செய்ய பரிந்துரைக்கப்படுகிறது.`
           : `Certified for bank disbursement / NEFT transfer of ${formatCurrency(report.totalAmount)} across ${report.totalMembers} members for ${formatLitres(report.totalLitres)} collected between ${fromDisplay} and ${toDisplay}.`
       )}
+      ${formatSocietyBankSummaryLine(usedSocietyBanks, lang)}
     </div>
   `);
 
   builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
 
-  await builder.savePdf(`Member_Disbursement_${report.fromDate}_to_${report.toDate}.pdf`);
+  return await builder.savePdf(`Member_Disbursement_${report.fromDate}_to_${report.toDate}.pdf`);
+}
+
+/**
+ * Generate A4 Member Monthly / Periodic Incentive Payout Statement PDF
+ * calculating member incentive = poured litres * common per-litre rate.
+ */
+export async function generateMemberIncentivePdf(
+  report: MemberIncentiveReport,
+  lang: 'ta' | 'en' = 'en',
+  periodLabel?: string,
+  selectedSocietyBankAccounts?: SocietyBankAccount[]
+): Promise<DownloadResult> {
+  await ensureMaruthamPdfFonts();
+
+  const fromDisplay = formatDateShort(report.fromDate);
+  const toDisplay = formatDateShort(report.toDate);
+  const isMonth = isFullCalendarMonth(report.fromDate, report.toDate);
+  const monthText = isMonth ? formatMonthYearLabel(report.fromDate, lang) : '';
+
+  const rateText = `${formatCurrency(report.incentivePerLitre)} / ${lang === 'ta' ? 'லி.' : 'L'}`;
+  const computedPeriod = periodLabel
+    ? periodLabel
+    : monthText
+    ? `${monthText} (${fromDisplay} - ${toDisplay})`
+    : `${fromDisplay} - ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`;
+  const subBadge = `${computedPeriod}  •  ${rateText}`;
+
+  const heading =
+    lang === 'ta'
+      ? 'உறுப்பினர் பால் ஊக்கத்தொகை பட்டுவாடா அறிக்கை'
+      : 'MEMBER MILK INCENTIVE PAYOUT STATEMENT';
+
+  const socName =
+    lang === 'ta'
+      ? report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
+      : report.society?.societyNameEn || 'Milk Producers Cooperative Society';
+
+  const builder = new BorderedA4DocumentBuilder(
+    buildSocietyHeaderHtml(report.society, heading, subBadge, lang),
+    `${socName}  •  ${computedPeriod}  •  ${rateText}`,
+    lang
+  );
+
+  // 1. Society Bank Account Details (from Society Profile)
+  const usedSocietyBanks = addSocietyBankAccountsTable(
+    builder,
+    report.society,
+    lang,
+    selectedSocietyBankAccounts
+  );
+
+  // 2. Incentive Payout Summary Table
+  builder.addPaginatedTable({
+    title:
+      lang === 'ta'
+        ? 'ஊக்கத்தொகை கால & வீதச் சுருக்கம் (Incentive Payout Summary)'
+        : 'Incentive Payout Summary',
+    titleColor: '#7c2d12',
+    headerBg: '#b45309',
+    columns: [
+      { label: lang === 'ta' ? 'விவரம்' : 'Summary Item', widthPct: 52, align: 'left' },
+      { label: lang === 'ta' ? 'மதிப்பு / தொகை' : 'Value / Total', widthPct: 48, align: 'right' },
+    ],
+    rows: [
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'ஊக்கத்தொகை காலம் (Period)' : 'Incentive Period'),
+          escapeHtml(
+            monthText
+              ? `${monthText} (${fromDisplay} to ${toDisplay})`
+              : `${fromDisplay} to ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`
+          ),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'அனைவருக்கும் பொது ஊக்கத்தொகை வீதம் (லிட்டருக்கு)' : 'Common Incentive Rate per Litre'),
+          escapeHtml(rateText),
+        ],
+        bg: '#fffbeb',
+        bold: true,
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'உறுப்பினர்கள் / பதிவுகள்' : 'Eligible Members / Collection Entries'),
+          escapeHtml(`${report.totalMembers} ${lang === 'ta' ? 'உறுப்பினர்கள்' : 'Members'} / ${report.totalEntries} ${lang === 'ta' ? 'பதிவுகள்' : 'Entries'}`),
+        ],
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'மொத்த ஊற்றிய பால் அளவு' : 'Total Milk Poured (Litres)'),
+          escapeHtml(formatLitres(report.totalLitres)),
+        ],
+        bg: '#f8fafc',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'வழங்க வேண்டிய மொத்த ஊக்கத்தொகை' : 'Total Incentive Amount Payable'),
+          escapeHtml(formatCurrency(report.totalIncentiveAmount)),
+        ],
+        bg: '#fef3c7',
+        color: '#78350f',
+        bold: true,
+      },
+    ],
+  });
+
+  // 3. Member-wise Incentive Schedule Table
+  const incentiveRows =
+    report.rows.length > 0
+      ? report.rows.map((r, i) => ({
+          cells: [
+            escapeHtml(String(i + 1)),
+            escapeHtml(r.memberNo),
+            escapeHtml(r.memberName),
+            escapeHtml(r.bankName || '-'),
+            escapeHtml(r.bankAccountNo || '-'),
+            escapeHtml(r.ifscCode || '-'),
+            escapeHtml(formatLitres(r.totalLitres)),
+            escapeHtml(formatCurrency(r.incentivePerLitre)),
+            escapeHtml(formatCurrency(r.incentiveAmount)),
+          ],
+          bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+        }))
+      : [
+          {
+            cells: [
+              '-',
+              '-',
+              escapeHtml(
+                lang === 'ta'
+                  ? 'இந்தக் காலத்தில் உறுப்பினர் பால் கொள்முதல் பதிவுகள் இல்லை'
+                  : 'No member milk collections recorded for this period'
+              ),
+              '-',
+              '-',
+              '-',
+              escapeHtml(formatLitres(0)),
+              escapeHtml(formatCurrency(report.incentivePerLitre)),
+              escapeHtml(formatCurrency(0)),
+            ],
+          },
+        ];
+
+  builder.addPaginatedTable({
+    title:
+      lang === 'ta'
+        ? 'உறுப்பினர் வாரியான பால் அளவு & ஊக்கத்தொகை பட்டுவாடா பட்டியல்'
+        : 'Member-wise Poured Litres & Incentive Payout Schedule',
+    continuedTitle:
+      lang === 'ta'
+        ? 'உறுப்பினர் வாரியான ஊக்கத்தொகை பட்டியல் (தொடர்ச்சி)'
+        : 'Member-wise Incentive Payout Schedule (cont.)',
+    titleColor: '#92400e',
+    headerBg: '#b45309',
+    columns: [
+      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 5, align: 'center' },
+      { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 7, align: 'center' },
+      { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 17, align: 'left' },
+      { label: lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name', widthPct: 13, align: 'left' },
+      { label: lang === 'ta' ? 'கணக்கு எண்' : 'Account No', widthPct: 15, align: 'left' },
+      { label: lang === 'ta' ? 'IFSC' : 'IFSC Code', widthPct: 12, align: 'left' },
+      { label: lang === 'ta' ? 'பால் (லி.)' : 'Poured (L)', widthPct: 10, align: 'right' },
+      { label: lang === 'ta' ? 'வீதம்/லி.' : 'Rate/L', widthPct: 8, align: 'right' },
+      { label: lang === 'ta' ? 'ஊக்கத்தொகை' : 'Incentive (₹)', widthPct: 13, align: 'right' },
+    ],
+    rows: incentiveRows,
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(String(report.totalMembers)),
+        escapeHtml(lang === 'ta' ? 'மொத்த ஊக்கத்தொகை' : 'Grand Total Incentive'),
+        '',
+        '',
+        '',
+        escapeHtml(formatLitres(report.totalLitres)),
+        escapeHtml(formatCurrency(report.incentivePerLitre)),
+        escapeHtml(formatCurrency(report.totalIncentiveAmount)),
+      ],
+      bg: '#fef3c7',
+      color: '#78350f',
+    },
+  });
+
+  if (report.unassignedLitres > 0 || report.unassignedAmount > 0) {
+    builder.addHtmlBlock(`
+      <div style="margin-top: 6px; margin-bottom: 6px; padding: 6px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 9px; line-height: 1.4; color: #78350f;">
+        <strong>${escapeHtml(lang === 'ta' ? 'குறிப்பு (பொது கொள்முதல்)' : 'Note (General / Unassigned Purchase)')}:</strong>
+        ${escapeHtml(formatLitres(report.unassignedLitres))} | ${escapeHtml(formatCurrency(report.unassignedAmount))}
+        ${escapeHtml(lang === 'ta' ? 'உறுப்பினர் பெயரில்லாத பொது கொள்முதலாக உள்ளதால் ஊக்கத்தொகையில் சேர்க்கப்படவில்லை.' : 'recorded without member assignment and excluded from member incentive payout.')}
+      </div>
+    `);
+  }
+
+  builder.addHtmlBlock(`
+    <div style="margin-top: 8px; padding: 7px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 9px; line-height: 1.45; color: #78350f;">
+      <strong>${escapeHtml(lang === 'ta' ? 'ஊக்கத்தொகை பட்டுவாடா சான்று' : 'Incentive Payout Authorization')}:</strong>
+      ${escapeHtml(
+        lang === 'ta'
+          ? `மேற்கண்ட ${report.totalMembers} உறுப்பினர்களுக்கு ${formatLitres(report.totalLitres)} பாலுக்கு லிட்டர் ஒன்றுக்கு ${formatCurrency(report.incentivePerLitre)} வீதம் மொத்த ஊக்கத்தொகை ${formatCurrency(report.totalIncentiveAmount)} பட்டுவாடா செய்ய பரிந்துரைக்கப்படுகிறது.`
+          : `Certified for incentive disbursement of ${formatCurrency(report.totalIncentiveAmount)} across ${report.totalMembers} members for ${formatLitres(report.totalLitres)} poured between ${fromDisplay} and ${toDisplay} at ${formatCurrency(report.incentivePerLitre)} per litre.`
+      )}
+      ${formatSocietyBankSummaryLine(usedSocietyBanks, lang)}
+    </div>
+  `);
+
+  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+
+  return await builder.savePdf(`Member_Incentive_${report.fromDate}_to_${report.toDate}.pdf`);
 }

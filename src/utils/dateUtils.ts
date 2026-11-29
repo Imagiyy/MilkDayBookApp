@@ -175,3 +175,69 @@ export function getBillingCyclePresets(
   ];
 }
 
+const FULL_MONTH_NAMES_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+const FULL_MONTH_NAMES_TA = [
+  'ஜனவரி', 'பிப்ரவரி', 'மார்ச்', 'ஏப்ரல்', 'மே', 'ஜூன்',
+  'ஜூலை', 'ஆகஸ்ட்', 'செப்டம்பர்', 'அக்டோபர்', 'நவம்பர்', 'டிசம்பர்',
+];
+
+/**
+ * Return { fromDate, toDate } spanning the full calendar month for a "YYYY-MM" key.
+ */
+export function getMonthRange(monthKey: string): { fromDate: string; toDate: string } {
+  const clean = monthKey.slice(0, 7);
+  const fromDate = `${clean}-01`;
+  return {
+    fromDate,
+    toDate: getMonthEndDate(fromDate),
+  };
+}
+
+/**
+ * Check whether [fromDate, toDate] spans exactly one full calendar month.
+ */
+export function isFullCalendarMonth(fromDate: string, toDate: string): boolean {
+  if (!fromDate || !toDate || fromDate.length < 10 || toDate.length < 10) return false;
+  if (!fromDate.endsWith('-01')) return false;
+  return toDate === getMonthEndDate(fromDate);
+}
+
+/**
+ * Format "YYYY-MM" or "YYYY-MM-DD" as localized Month Year label (e.g. "April 2026").
+ */
+export function formatMonthYearLabel(dateOrMonth: string, lang: 'ta' | 'en' = 'en'): string {
+  if (!dateOrMonth || dateOrMonth.length < 7) return '';
+  const [yyyy, mm] = dateOrMonth.slice(0, 7).split('-').map(Number);
+  if (!yyyy || !mm || mm < 1 || mm > 12) return dateOrMonth;
+  const name = lang === 'ta' ? FULL_MONTH_NAMES_TA[mm - 1] : FULL_MONTH_NAMES_EN[mm - 1];
+  return `${name} ${yyyy}`;
+}
+
+/**
+ * Return all 12 calendar months (April .. March) for a financial year starting in startYear.
+ */
+export function getFinancialYearMonths(
+  startYear: number,
+  lang: 'ta' | 'en' = 'en'
+): { monthKey: string; label: string; fromDate: string; toDate: string }[] {
+  const order = [4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3];
+  return order.map(m => {
+    const yr = m >= 4 ? startYear : startYear + 1;
+    const mm = String(m).padStart(2, '0');
+    const monthKey = `${yr}-${mm}`;
+    const { fromDate, toDate } = getMonthRange(monthKey);
+    const shortEn = FULL_MONTH_NAMES_EN[m - 1].slice(0, 3);
+    const shortTa = FULL_MONTH_NAMES_TA[m - 1];
+    return {
+      monthKey,
+      label: lang === 'ta' ? `${shortTa} ${yr}` : `${shortEn} ${yr}`,
+      fromDate,
+      toDate,
+    };
+  });
+}
+

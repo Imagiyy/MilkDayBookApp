@@ -1,8 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { SocietySettings } from '../types';
-import { Settings, Save, Shield, Building2, UserCheck, Phone } from 'lucide-react';
+import { SocietyBankAccount, SocietySettings } from '../types';
+import { getSocietyBankAccounts } from '../data/db';
+import { Settings, Save, Shield, Building2, UserCheck, Landmark, Plus, Trash2 } from 'lucide-react';
 import { SocietyModal } from '../components/SocietyModal';
+
+function createEmptyBankAccount(index: number): SocietyBankAccount {
+  return {
+    id: `soc_bank_${Date.now()}_${index}`,
+    bankName: '',
+    branchName: '',
+    accountNo: '',
+    ifscCode: '',
+  };
+}
 
 export const SocietySettingsScreen: React.FC = () => {
   const {
@@ -27,11 +38,18 @@ export const SocietySettingsScreen: React.FC = () => {
     appPin: '',
   });
 
+  const [bankAccounts, setBankAccounts] = useState<SocietyBankAccount[]>([
+    createEmptyBankAccount(1),
+  ]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (societySettings) {
       setFormData(societySettings);
+      const existingAccounts = getSocietyBankAccounts(societySettings);
+      setBankAccounts(
+        existingAccounts.length > 0 ? existingAccounts : [createEmptyBankAccount(1)]
+      );
     }
   }, [societySettings]);
 
@@ -39,11 +57,59 @@ export const SocietySettingsScreen: React.FC = () => {
     setFormData(prev => ({ ...prev, [field]: val }));
   };
 
+  const handleBankAccountChange = (
+    index: number,
+    field: keyof Omit<SocietyBankAccount, 'id'>,
+    value: string
+  ) => {
+    setBankAccounts(prev =>
+      prev.map((acc, idx) =>
+        idx === index
+          ? {
+              ...acc,
+              [field]: field === 'ifscCode' ? value.toUpperCase() : value,
+            }
+          : acc
+      )
+    );
+  };
+
+  const handleAddBankAccount = () => {
+    setBankAccounts(prev => [...prev, createEmptyBankAccount(prev.length + 1)]);
+  };
+
+  const handleRemoveBankAccount = (index: number) => {
+    setBankAccounts(prev => {
+      if (prev.length <= 1) {
+        return [createEmptyBankAccount(1)];
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await updateSocietySettings(formData);
+      const cleanedAccounts = bankAccounts
+        .map(acc => ({
+          ...acc,
+          bankName: acc.bankName.trim(),
+          branchName: acc.branchName.trim(),
+          accountNo: acc.accountNo.trim(),
+          ifscCode: acc.ifscCode.trim().toUpperCase(),
+        }))
+        .filter(acc => acc.bankName || acc.branchName || acc.accountNo || acc.ifscCode);
+
+      const primary = cleanedAccounts[0];
+      await updateSocietySettings({
+        ...formData,
+        bankName: primary?.bankName || '',
+        bankBranch: primary?.branchName || '',
+        bankAccountNo: primary?.accountNo || '',
+        ifscCode: primary?.ifscCode || '',
+        bankAccounts: cleanedAccounts,
+      });
     } finally {
       setSaving(false);
     }
@@ -221,6 +287,120 @@ export const SocietySettingsScreen: React.FC = () => {
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Society Bank Accounts Card */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div>
+              <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+                <Landmark className="w-5 h-5 text-emerald-600" />
+                {t('societyBankTitle')}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {t('societyBankDesc')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddBankAccount}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t('addBankAccount')}</span>
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {bankAccounts.map((acc, idx) => (
+              <div
+                key={acc.id}
+                className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    {language === 'ta'
+                      ? `வங்கி கணக்கு #${idx + 1}`
+                      : `Bank Account #${idx + 1}`}
+                    {idx === 0 && (
+                      <span className="ml-2 text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                        {language === 'ta' ? 'முதன்மை' : 'Primary'}
+                      </span>
+                    )}
+                  </span>
+                  {(bankAccounts.length > 1 ||
+                    acc.bankName ||
+                    acc.branchName ||
+                    acc.accountNo ||
+                    acc.ifscCode) && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBankAccount(idx)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition"
+                      title={t('delete')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{language === 'ta' ? 'நீக்கு' : 'Remove'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('bankNameLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={acc.bankName}
+                      onChange={e => handleBankAccountChange(idx, 'bankName', e.target.value)}
+                      placeholder="e.g. SBI / DCCB / IOB"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('branchNameLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={acc.branchName}
+                      onChange={e => handleBankAccountChange(idx, 'branchName', e.target.value)}
+                      placeholder="e.g. Main Branch"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('accountNumberLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={acc.accountNo}
+                      onChange={e => handleBankAccountChange(idx, 'accountNo', e.target.value)}
+                      placeholder="e.g. 12345678901"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('ifscCodeLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={acc.ifscCode}
+                      onChange={e => handleBankAccountChange(idx, 'ifscCode', e.target.value)}
+                      placeholder="e.g. SBIN0001234"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono uppercase focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 

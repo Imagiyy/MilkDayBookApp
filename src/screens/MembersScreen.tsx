@@ -4,6 +4,8 @@ import {
   getMembersForSociety,
   deleteMember,
   getMemberPurchaseReport,
+  getSocietyBankAccounts,
+  buildMemberIncentiveReport,
 } from '../data/db';
 import { Member, MemberPurchaseReport } from '../types';
 import {
@@ -11,10 +13,22 @@ import {
   getBillingCyclePresets,
   formatDateShort,
   getTodayString,
+  getMonthRange,
+  getFinancialYearMonths,
+  formatMonthYearLabel,
+  isFullCalendarMonth,
+  getCurrentFinancialYearStart,
 } from '../utils/dateUtils';
 import { formatCurrency, formatLitres } from '../utils/decimal';
-import { generateMemberDisbursementPdf } from '../utils/pdfGenerator';
-import { exportMemberReportToCsv, downloadFile } from '../utils/exportUtils';
+import {
+  generateMemberDisbursementPdf,
+  generateMemberIncentivePdf,
+} from '../utils/pdfGenerator';
+import {
+  exportMemberReportToCsv,
+  exportMemberIncentiveToCsv,
+  downloadFile,
+} from '../utils/exportUtils';
 import { MemberFormModal } from '../components/MemberFormModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
@@ -31,9 +45,11 @@ import {
   ChevronUp,
   Droplet,
   IndianRupee,
+  Award,
+  X,
 } from 'lucide-react';
 
-type IntervalChoice = 7 | 10 | 15 | 'custom';
+type IntervalChoice = 7 | 10 | 15 | 'month' | 'custom';
 
 export const MembersScreen: React.FC = () => {
   const {
@@ -42,10 +58,16 @@ export const MembersScreen: React.FC = () => {
     societySettings,
     currentFinancialYear,
     selectedDate,
+    setActiveTab,
     showNotification,
   } = useApp();
 
-  const societyId = currentSociety?.id || currentFinancialYear?.societyId || societySettings?.id;
+  const activeSociety = currentSociety || societySettings;
+  const societyId = activeSociety?.id || currentFinancialYear?.societyId;
+  const societyBankAccounts = useMemo(
+    () => getSocietyBankAccounts(activeSociety),
+    [activeSociety]
+  );
 
   const [subTab, setSubTab] = useState<'report' | 'directory'>('report');
   const [members, setMembers] = useState<Member[]>([]);
@@ -66,8 +88,18 @@ export const MembersScreen: React.FC = () => {
   const [report, setReport] = useState<MemberPurchaseReport | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [generatingIncentivePdf, setGeneratingIncentivePdf] = useState(false);
   const [reportSearch, setReportSearch] = useState('');
   const [expandedMemberKey, setExpandedMemberKey] = useState<string | null>(null);
+
+  // Society bank selection (used when multiple society bank accounts are configured)
+  const [selectedSocietyBankId, setSelectedSocietyBankId] = useState<string>('all');
+
+  // Monthly / Periodic Incentive Payout controls
+  const [incentiveRateInput, setIncentiveRateInput] = useState<string>('');
+  const [isIncentiveModalOpen, setIsIncentiveModalOpen] = useState(false);
+  const [modalIncentiveRateInput, setModalIncentiveRateInput] = useState<string>('');
+  const [incentiveModalError, setIncentiveModalError] = useState<string>('');
 
   // Directory controls
   const [directorySearch, setDirectorySearch] = useState('');
@@ -111,15 +143,40 @@ export const MembersScreen: React.FC = () => {
     setIntervalChoice(10);
     setFromDate(nextFrom);
     setToDate(addDaysToDate(nextFrom, 9));
+    if (societyId) {
+      const savedRate = localStorage.getItem(`milkdaybook_incentive_rate_${societyId}`) || '';
+      setIncentiveRateInput(savedRate);
+    }
   }, [societyId]);
 
   useEffect(() => {
-    reloadReport();
-  }, [societyId, fromDate, toDate]);
+    if (societyBankAccounts.length === 1) {
+      setSelectedSocietyBankId(societyBankAccounts[0].id);
+    } else if (
+      societyBankAccounts.length > 1 &&
+      selectedSocietyBankId !== 'all' &&
+      !societyBankAccounts.some(a => a.id === selectedSocietyBankId)
+    ) {
+      setSelectedSocietyBankId(societyBankAccounts[0].id);
+    } else if (societyBankAccounts.length === 0) {
+      setSelectedSocietyBankId('all');
+    }
+  }, [societyBankAccounts]);
 
-  // Keep To Date synced cleanly whenever user picks 7 / 10 / 15 days or changes From Date
+  useEffect(() => {
+    reloadReport();
+  }, [societyId, fromDate, toDate, activeSociety?.updatedAt]);
+
+  // Keep To Date synced cleanly whenever user picks 7 / 10 / 15 days, Month Wise, or changes From Date
   const handleSelectInterval = (choice: IntervalChoice) => {
     setIntervalChoice(choice);
+    if (choice === 'month') {
+      const monthKey = (fromDate || initialAnchorDate).slice(0, 7);
+      const range = getMonthRange(monthKey);
+      setFromDate(range.fromDate);
+      setToDate(range.toDate);
+      return;
+    }
     if (choice !== 'custom' && fromDate) {
       setToDate(addDaysToDate(fromDate, choice - 1));
     }
@@ -127,7 +184,15 @@ export const MembersScreen: React.FC = () => {
 
   const handleFromDateChange = (nextFrom: string) => {
     setFromDate(nextFrom);
-    if (intervalChoice !== 'custom' && nextFrom) {
+    if (intervalChoice === 'month') {
+      if (nextFrom) {
+        const range = getMonthRange(nextFrom.slice(0, 7));
+        setFromDate(range.fromDate);
+        setToDate(range.toDate);
+      }
+      return;
+    }
+    if (typeof intervalChoice === 'number' && nextFrom) {
       setToDate(addDaysToDate(nextFrom, intervalChoice - 1));
     }
   };
@@ -137,8 +202,45 @@ export const MembersScreen: React.FC = () => {
     setToDate(nextTo);
   };
 
+  const handleSelectMonth = (monthKey: string) => {
+    if (!monthKey) return;
+    const range = getMonthRange(monthKey);
+    setIntervalChoice('month');
+    setFromDate(range.fromDate);
+    setToDate(range.toDate);
+  };
+
+  const handleIncentiveRateChange = (val: string) => {
+    setIncentiveRateInput(val);
+    if (societyId) {
+      localStorage.setItem(`milkdaybook_incentive_rate_${societyId}`, val);
+    }
+  };
+
+  const selectedSocietyBanks = useMemo(() => {
+    if (societyBankAccounts.length === 0) return [];
+    if (selectedSocietyBankId === 'all') return societyBankAccounts;
+    const match = societyBankAccounts.find(a => a.id === selectedSocietyBankId);
+    return match ? [match] : societyBankAccounts;
+  }, [societyBankAccounts, selectedSocietyBankId]);
+
+  const parsedIncentiveRate = useMemo(() => {
+    const n = parseFloat(incentiveRateInput);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }, [incentiveRateInput]);
+
+  const incentiveReport = useMemo(() => {
+    if (!report || parsedIncentiveRate <= 0) return null;
+    return buildMemberIncentiveReport(report, parsedIncentiveRate);
+  }, [report, parsedIncentiveRate]);
+
+  const fyMonths = useMemo(() => {
+    const startYear = currentFinancialYear?.startYear ?? getCurrentFinancialYearStart();
+    return getFinancialYearMonths(startYear, language);
+  }, [currentFinancialYear?.startYear, language]);
+
   const presets = useMemo(() => {
-    if (intervalChoice === 'custom') {
+    if (intervalChoice === 'custom' || intervalChoice === 'month') {
       return getBillingCyclePresets(fromDate || initialAnchorDate, 10);
     }
     return getBillingCyclePresets(fromDate || initialAnchorDate, intervalChoice);
@@ -169,19 +271,36 @@ export const MembersScreen: React.FC = () => {
     );
   }, [members, directorySearch]);
 
+  const getPeriodLabel = () => {
+    if (!report) return '';
+    if (intervalChoice === 'month' || isFullCalendarMonth(report.fromDate, report.toDate)) {
+      return formatMonthYearLabel(report.fromDate, language);
+    }
+    if (intervalChoice !== 'custom') {
+      return language === 'ta' ? `${intervalChoice} நாள் சுழற்சி` : `${intervalChoice}-Day Cycle`;
+    }
+    return `${report.intervalDays} ${language === 'ta' ? 'நாட்கள்' : 'Days'}`;
+  };
+
   const handleDownloadPdf = async () => {
     if (!report || generatingPdf) return;
     setGeneratingPdf(true);
     try {
-      const label =
-        intervalChoice !== 'custom'
-          ? language === 'ta'
-            ? `${intervalChoice} நாள் சுழற்சி`
-            : `${intervalChoice}-Day Cycle`
-          : `${report.intervalDays} ${language === 'ta' ? 'நாட்கள்' : 'Days'}`;
-      await generateMemberDisbursementPdf(report, language, label);
+      const label = getPeriodLabel();
+      const res = await generateMemberDisbursementPdf(
+        report,
+        language,
+        label,
+        selectedSocietyBanks
+      );
       showNotification(
-        language === 'ta' ? 'பட்டுவாடா PDF பதிவிறக்கம் செய்யப்பட்டது!' : 'Disbursement PDF downloaded!',
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : language === 'ta'
+          ? 'பட்டுவாடா PDF பதிவிறக்கம் செய்யப்பட்டது!'
+          : 'Disbursement PDF downloaded!',
         'success'
       );
     } catch (err: any) {
@@ -191,15 +310,115 @@ export const MembersScreen: React.FC = () => {
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (!report) return;
-    const csv = exportMemberReportToCsv(report, language);
-    downloadFile(
-      csv,
-      `Member_Disbursement_${report.fromDate}_to_${report.toDate}.csv`,
-      'text/csv;charset=utf-8;'
-    );
-    showNotification('Bank Disbursement CSV exported!', 'success');
+    try {
+      const csv = exportMemberReportToCsv(report, language);
+      const res = await downloadFile(
+        csv,
+        `Member_Disbursement_${report.fromDate}_to_${report.toDate}.csv`,
+        'text/csv;charset=utf-8;'
+      );
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : 'Bank Disbursement CSV exported!',
+        'success'
+      );
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to export CSV', 'error');
+    }
+  };
+
+  const runIncentivePdfDownload = async (rate: number) => {
+    if (!report || generatingIncentivePdf) return;
+    setGeneratingIncentivePdf(true);
+    try {
+      const calcReport = buildMemberIncentiveReport(report, rate);
+      const periodLabel = isFullCalendarMonth(report.fromDate, report.toDate)
+        ? `${formatMonthYearLabel(report.fromDate, language)} (${formatDateShort(report.fromDate)} - ${formatDateShort(report.toDate)})`
+        : undefined;
+      const res = await generateMemberIncentivePdf(
+        calcReport,
+        language,
+        periodLabel,
+        selectedSocietyBanks
+      );
+      setIsIncentiveModalOpen(false);
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : language === 'ta'
+          ? 'ஊக்கத்தொகை பட்டுவாடா PDF பதிவிறக்கம் செய்யப்பட்டது!'
+          : 'Incentive Payout PDF downloaded!',
+        'success'
+      );
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to generate Incentive Payout PDF', 'error');
+    } finally {
+      setGeneratingIncentivePdf(false);
+    }
+  };
+
+  const handleIncentivePdfClick = async () => {
+    if (!report || generatingIncentivePdf) return;
+    if (parsedIncentiveRate > 0) {
+      await runIncentivePdfDownload(parsedIncentiveRate);
+      return;
+    }
+    setIncentiveModalError('');
+    setModalIncentiveRateInput(incentiveRateInput || '');
+    setIsIncentiveModalOpen(true);
+  };
+
+  const handleConfirmModalIncentivePdf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = parseFloat(modalIncentiveRateInput);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setIncentiveModalError(
+        language === 'ta'
+          ? 'லிட்டருக்கு ஊக்கத்தொகையை (0-ஐ விட அதிகம்) உள்ளிடவும்.'
+          : 'Please enter a valid positive incentive amount per litre.'
+      );
+      return;
+    }
+    handleIncentiveRateChange(modalIncentiveRateInput.trim());
+    await runIncentivePdfDownload(rate);
+  };
+
+  const handleExportIncentiveCsv = async () => {
+    if (!report) return;
+    if (parsedIncentiveRate <= 0) {
+      setIncentiveModalError('');
+      setModalIncentiveRateInput(incentiveRateInput || '');
+      setIsIncentiveModalOpen(true);
+      return;
+    }
+    try {
+      const calcReport = buildMemberIncentiveReport(report, parsedIncentiveRate);
+      const csv = exportMemberIncentiveToCsv(calcReport, language);
+      const res = await downloadFile(
+        csv,
+        `Member_Incentive_${report.fromDate}_to_${report.toDate}.csv`,
+        'text/csv;charset=utf-8;'
+      );
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : language === 'ta'
+          ? 'ஊக்கத்தொகை CSV பதிவிறக்கம் செய்யப்பட்டது!'
+          : 'Incentive Payout CSV exported!',
+        'success'
+      );
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to export Incentive CSV', 'error');
+    }
   };
 
   const handleConfirmDeleteMember = async () => {
@@ -265,8 +484,8 @@ export const MembersScreen: React.FC = () => {
             }`}
           >
             {language === 'ta'
-              ? '7 / 10 / 15 நாள் பட்டுவாடா & PDF'
-              : '7 / 10 / 15-Day Payout Report & PDF'}
+              ? 'பட்டுவாடா & ஊக்கத்தொகை PDF'
+              : 'Payout & Incentive Reports'}
           </button>
 
           <button
@@ -299,7 +518,7 @@ export const MembersScreen: React.FC = () => {
                     : 'Payment Billing Interval'}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {([7, 10, 15, 'custom'] as IntervalChoice[]).map(opt => (
+                  {([7, 10, 15, 'month', 'custom'] as IntervalChoice[]).map(opt => (
                     <button
                       key={String(opt)}
                       type="button"
@@ -310,7 +529,11 @@ export const MembersScreen: React.FC = () => {
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                       }`}
                     >
-                      {opt === 'custom'
+                      {opt === 'month'
+                        ? language === 'ta'
+                          ? 'மாத வாரியாக'
+                          : 'Month Wise'
+                        : opt === 'custom'
                         ? language === 'ta'
                           ? 'தனிப்பயன் தேதி'
                           : 'Custom Range'
@@ -330,7 +553,7 @@ export const MembersScreen: React.FC = () => {
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition disabled:opacity-40"
                 >
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                  <span>{language === 'ta' ? 'CSV (Excel)' : 'Bank CSV'}</span>
+                  <span>{language === 'ta' ? 'பட்டுவாடா CSV' : 'Bank CSV'}</span>
                 </button>
 
                 <button
@@ -351,6 +574,69 @@ export const MembersScreen: React.FC = () => {
                   </span>
                 </button>
               </div>
+            </div>
+
+            {/* Society Bank Account Info / Selector */}
+            <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-teal-900">
+                <Landmark className="w-4 h-4 text-teal-700 shrink-0" />
+                {societyBankAccounts.length === 0 ? (
+                  <span>
+                    {language === 'ta'
+                      ? 'சங்க வங்கி கணக்கு சேர்க்கப்படவில்லை (அமைப்புகள் பகுதியில் சேர்க்கலாம்).'
+                      : 'No Society Bank Account added yet. Add it in Society Profile to print on PDFs.'}
+                  </span>
+                ) : societyBankAccounts.length === 1 ? (
+                  <span>
+                    <strong>{language === 'ta' ? 'சங்க வங்கி கணக்கு:' : 'Society Bank A/C:'}</strong>{' '}
+                    <span className="font-mono">
+                      {[
+                        societyBankAccounts[0].bankName,
+                        societyBankAccounts[0].branchName ? `(${societyBankAccounts[0].branchName})` : '',
+                        societyBankAccounts[0].accountNo ? `A/C ${societyBankAccounts[0].accountNo}` : '',
+                        societyBankAccounts[0].ifscCode,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-bold">
+                    {language === 'ta'
+                      ? 'PDF-ல் அச்சிட சங்க வங்கி கணக்கு:'
+                      : 'Society Bank Account for Printouts:'}
+                  </span>
+                )}
+              </div>
+
+              {societyBankAccounts.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className="text-[11px] font-bold text-teal-800 hover:text-teal-950 underline self-start sm:self-auto shrink-0"
+                >
+                  {language === 'ta' ? 'சங்க அமைப்புக்குச் செல் →' : 'Open Society Profile →'}
+                </button>
+              ) : societyBankAccounts.length > 1 ? (
+                <select
+                  value={selectedSocietyBankId}
+                  onChange={e => setSelectedSocietyBankId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-teal-300 bg-white text-xs font-mono text-teal-900 focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                >
+                  {societyBankAccounts.map(acc => (
+                    <option key={acc.id} value={acc.id}>
+                      {[acc.bankName, acc.branchName, acc.accountNo, acc.ifscCode]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </option>
+                  ))}
+                  <option value="all">
+                    {language === 'ta'
+                      ? 'அனைத்து சங்க கணக்குகளையும் காட்டு'
+                      : 'Show All Society Bank Accounts'}
+                  </option>
+                </select>
+              ) : null}
             </div>
 
             {/* From Date & To Date Pickers */}
@@ -394,38 +680,148 @@ export const MembersScreen: React.FC = () => {
               </div>
             )}
 
-            {/* Quick Cycle Shortcuts for the active month */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] font-semibold text-slate-500 mr-1">
-                {language === 'ta' ? 'மாத சுழற்சி:' : 'Quick Cycles:'}
-              </span>
-              {presets.map(p => {
-                const isSelected = p.fromDate === fromDate && p.toDate === toDate;
-                return (
+            {/* Quick Cycle Shortcuts OR Month Wise Picker */}
+            {intervalChoice === 'month' ? (
+              <div className="space-y-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {language === 'ta' ? 'மாதத்தைத் தேர்ந்தெடு:' : 'Select Month:'}
+                  </span>
+                  <input
+                    type="month"
+                    value={fromDate ? fromDate.slice(0, 7) : ''}
+                    onChange={e => handleSelectMonth(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-mono font-semibold focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {fyMonths.map(m => {
+                    const isSelected = m.fromDate === fromDate && m.toDate === toDate;
+                    return (
+                      <button
+                        key={m.monthKey}
+                        type="button"
+                        onClick={() => handleSelectMonth(m.monthKey)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          isSelected
+                            ? 'bg-cyan-100 text-cyan-900 border-cyan-300'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-semibold text-slate-500 mr-1">
+                  {language === 'ta' ? 'மாத சுழற்சி:' : 'Quick Cycles:'}
+                </span>
+                {presets.map(p => {
+                  const isSelected = p.fromDate === fromDate && p.toDate === toDate;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        setFromDate(p.fromDate);
+                        setToDate(p.toDate);
+                        const span =
+                          Math.round(
+                            (Date.parse(p.toDate) - Date.parse(p.fromDate)) / 86400000
+                          ) + 1;
+                        setIntervalChoice(
+                          span === 7 || span === 10 || span === 15 ? (span as 7 | 10 | 15) : 'custom'
+                        );
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                        isSelected
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Monthly / Periodic Incentive Payout Controls */}
+            <div className="pt-3 border-t border-slate-100">
+              <div className="p-3 sm:p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                      <Award className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-xs font-bold text-amber-950 block">
+                        {language === 'ta'
+                          ? 'உறுப்பினர் பால் ஊக்கத்தொகை (Incentive Payout)'
+                          : 'Member Milk Incentive Payout'}
+                      </span>
+                      <span className="text-[11px] text-amber-800 block">
+                        {language === 'ta'
+                          ? 'தேர்ந்தெடுக்கப்பட்ட கால அளவுக்கான பொது லிட்டர் வீதம்'
+                          : 'Common rate per litre poured for the selected period'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-bold text-amber-900 whitespace-nowrap">
+                      {language === 'ta' ? 'லிட்டருக்கு (₹):' : 'Per Litre (₹):'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={incentiveRateInput}
+                      onChange={e => handleIncentiveRateChange(e.target.value)}
+                      placeholder="e.g. 2.00"
+                      className="w-24 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-mono font-bold text-amber-950 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    />
+                    {incentiveReport && (
+                      <span className="text-xs font-mono font-extrabold text-amber-900 bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-200 whitespace-nowrap">
+                        {formatCurrency(incentiveReport.totalIncentiveAmount)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    key={p.label}
                     type="button"
-                    onClick={() => {
-                      setFromDate(p.fromDate);
-                      setToDate(p.toDate);
-                      const span =
-                        Math.round(
-                          (Date.parse(p.toDate) - Date.parse(p.fromDate)) / 86400000
-                        ) + 1;
-                      setIntervalChoice(
-                        span === 7 || span === 10 || span === 15 ? (span as 7 | 10 | 15) : 'custom'
-                      );
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                      isSelected
-                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
+                    onClick={handleExportIncentiveCsv}
+                    disabled={!report || report.rows.length === 0}
+                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 rounded-xl transition disabled:opacity-40"
                   >
-                    {p.label}
+                    <FileSpreadsheet className="w-4 h-4 text-amber-700" />
+                    <span>{language === 'ta' ? 'ஊக்கத்தொகை CSV' : 'Incentive CSV'}</span>
                   </button>
-                );
-              })}
+
+                  <button
+                    type="button"
+                    onClick={handleIncentivePdfClick}
+                    disabled={!report || generatingIncentivePdf}
+                    className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-md shadow-amber-200 transition disabled:opacity-50"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>
+                      {generatingIncentivePdf
+                        ? language === 'ta'
+                          ? 'PDF தயாராகிறது...'
+                          : 'Generating PDF...'
+                        : language === 'ta'
+                        ? 'ஊக்கத்தொகை PDF பதிவிறக்கு'
+                        : 'Download Incentive Payout PDF'}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -522,29 +918,30 @@ export const MembersScreen: React.FC = () => {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[640px]">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[780px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px] uppercase">
                       <th className="py-2.5 px-2 w-10 text-center">#</th>
-                      <th className="py-2.5 px-2 w-24">Mem No</th>
+                      <th className="py-2.5 px-2 w-20">Mem No</th>
                       <th className="py-2.5 px-2">Member Name</th>
-                      <th className="py-2.5 px-2">Bank A/C / IFSC</th>
+                      <th className="py-2.5 px-2">Bank Name</th>
+                      <th className="py-2.5 px-2">Account No</th>
+                      <th className="py-2.5 px-2">IFSC Code</th>
                       <th className="py-2.5 px-2 text-center w-14">Days</th>
                       <th className="py-2.5 px-2 text-right w-24">Qty (L)</th>
                       <th className="py-2.5 px-2 text-right w-28">Amount (₹)</th>
+                      {incentiveReport && (
+                        <th className="py-2.5 px-2 text-right w-28 text-amber-800">
+                          {language === 'ta' ? 'ஊக்கத்தொகை' : 'Incentive (₹)'}
+                        </th>
+                      )}
                       <th className="py-2.5 px-2 w-8"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredReportRows.map((row, idx) => {
                       const isExpanded = expandedMemberKey === row.key;
-                      const bankSummary = [
-                        row.bankName,
-                        row.bankAccountNo ? `A/C ${row.bankAccountNo}` : '',
-                        row.ifscCode,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
+                      const incentiveRow = incentiveReport?.rows.find(ir => ir.key === row.key);
 
                       return (
                         <React.Fragment key={row.key}>
@@ -561,8 +958,14 @@ export const MembersScreen: React.FC = () => {
                             <td className="py-2.5 px-2 font-semibold text-slate-800">
                               {row.memberName}
                             </td>
-                            <td className="py-2.5 px-2 text-[11px] text-slate-600 font-mono">
-                              {bankSummary || <span className="text-slate-400 italic font-sans">-</span>}
+                            <td className="py-2.5 px-2 text-xs text-slate-700">
+                              {row.bankName || <span className="text-slate-400 italic">-</span>}
+                            </td>
+                            <td className="py-2.5 px-2 text-[11px] text-slate-700 font-mono">
+                              {row.bankAccountNo || <span className="text-slate-400 italic font-sans">-</span>}
+                            </td>
+                            <td className="py-2.5 px-2 text-[11px] text-slate-700 font-mono">
+                              {row.ifscCode || <span className="text-slate-400 italic font-sans">-</span>}
                             </td>
                             <td className="py-2.5 px-2 text-center font-mono text-slate-600">
                               {row.activeDays}
@@ -573,6 +976,11 @@ export const MembersScreen: React.FC = () => {
                             <td className="py-2.5 px-2 text-right font-mono font-extrabold text-emerald-800">
                               {formatCurrency(row.totalAmount)}
                             </td>
+                            {incentiveReport && (
+                              <td className="py-2.5 px-2 text-right font-mono font-extrabold text-amber-800">
+                                {formatCurrency(incentiveRow?.incentiveAmount || 0)}
+                              </td>
+                            )}
                             <td className="py-2.5 px-2 text-center text-slate-400">
                               {isExpanded ? (
                                 <ChevronUp className="w-4 h-4 inline" />
@@ -584,7 +992,7 @@ export const MembersScreen: React.FC = () => {
 
                           {isExpanded && (
                             <tr className="bg-slate-50/80">
-                              <td colSpan={8} className="px-4 py-3">
+                              <td colSpan={incentiveReport ? 11 : 10} className="px-4 py-3">
                                 <div className="text-[11px] font-bold text-slate-600 mb-1.5">
                                   {language === 'ta'
                                     ? 'நாள் வாரியான பால் கொள்முதல் விவரம்:'
@@ -614,7 +1022,7 @@ export const MembersScreen: React.FC = () => {
                   </tbody>
                   <tfoot>
                     <tr className="bg-emerald-50 border-t-2 border-emerald-300 font-bold text-emerald-950">
-                      <td colSpan={4} className="py-3 px-2 text-right">
+                      <td colSpan={6} className="py-3 px-2 text-right">
                         {language === 'ta' ? 'மொத்த வங்கி பட்டுவாடா:' : 'Grand Total Payable:'}
                       </td>
                       <td className="py-3 px-2 text-center font-mono text-xs">
@@ -626,6 +1034,11 @@ export const MembersScreen: React.FC = () => {
                       <td className="py-3 px-2 text-right font-mono text-base">
                         {formatCurrency(report.totalAmount)}
                       </td>
+                      {incentiveReport && (
+                        <td className="py-3 px-2 text-right font-mono text-base text-amber-900">
+                          {formatCurrency(incentiveReport.totalIncentiveAmount)}
+                        </td>
+                      )}
                       <td></td>
                     </tr>
                   </tfoot>
@@ -785,6 +1198,126 @@ export const MembersScreen: React.FC = () => {
             setEditingMember(null);
           }}
         />
+      )}
+
+      {/* Incentive Payout Rate Modal (prompted when rate is not yet entered) */}
+      {isIncentiveModalOpen && report && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-fadeIn">
+            <div className="px-5 py-3.5 bg-amber-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Award className="w-5 h-5 text-amber-200" />
+                <div>
+                  <h3 className="font-bold text-sm sm:text-base leading-tight">
+                    {language === 'ta'
+                      ? 'ஊக்கத்தொகை பட்டுவாடா PDF'
+                      : 'Download Incentive Payout PDF'}
+                  </h3>
+                  <p className="text-[11px] text-amber-100">
+                    {formatDateShort(report.fromDate)} - {formatDateShort(report.toDate)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsIncentiveModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-amber-600 text-amber-100 hover:text-white transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmModalIncentivePdf} className="p-5 space-y-4">
+              {incentiveModalError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+                  {incentiveModalError}
+                </div>
+              )}
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">
+                    {language === 'ta' ? 'கால அளவு:' : 'Selected Period:'}
+                  </span>
+                  <span className="font-mono font-bold text-slate-800">
+                    {formatDateShort(report.fromDate)} - {formatDateShort(report.toDate)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">
+                    {language === 'ta' ? 'உறுப்பினர்கள் / மொத்த பால்:' : 'Members / Total Poured:'}
+                  </span>
+                  <span className="font-mono font-bold text-cyan-800">
+                    {report.totalMembers} · {formatLitres(report.totalLitres)}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {language === 'ta'
+                    ? 'லிட்டருக்கு ஊக்கத்தொகை (அனைவருக்கும் பொதுவானது) *'
+                    : 'Incentive Amount per Litre (Common for all) *'}
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  autoFocus
+                  value={modalIncentiveRateInput}
+                  onChange={e => {
+                    setModalIncentiveRateInput(e.target.value);
+                    setIncentiveModalError('');
+                  }}
+                  placeholder="e.g. 2.00"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 font-mono font-bold text-base focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {Number.isFinite(parseFloat(modalIncentiveRateInput)) &&
+                parseFloat(modalIncentiveRateInput) > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-amber-900">
+                      {language === 'ta' ? 'மொத்த ஊக்கத்தொகை:' : 'Calculated Total Incentive:'}
+                    </span>
+                    <span className="font-mono font-extrabold text-base text-amber-950">
+                      {formatCurrency(
+                        buildMemberIncentiveReport(report, parseFloat(modalIncentiveRateInput))
+                          .totalIncentiveAmount
+                      )}
+                    </span>
+                  </div>
+                )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsIncentiveModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition"
+                >
+                  {language === 'ta' ? 'ரத்து செய்' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={generatingIncentivePdf}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>
+                    {generatingIncentivePdf
+                      ? language === 'ta'
+                        ? 'PDF தயாராகிறது...'
+                        : 'Generating PDF...'
+                      : language === 'ta'
+                      ? 'PDF பதிவிறக்கு'
+                      : 'Download Incentive Payout PDF'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Delete Confirmation Modal */}

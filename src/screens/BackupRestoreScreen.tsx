@@ -23,8 +23,17 @@ export const BackupRestoreScreen: React.FC = () => {
     try {
       const backupJson = await createFullBackup();
       const dateStr = new Date().toISOString().split('T')[0];
-      downloadFile(backupJson, `MilkDayBook_Backup_${dateStr}.json`, 'application/json');
-      showNotification('Complete JSON backup downloaded!', 'success');
+      const res = await downloadFile(
+        backupJson,
+        `MilkDayBook_Backup_${dateStr}.json`,
+        'application/json'
+      );
+      showNotification(
+        res.location === 'android_downloads'
+          ? `Saved to Downloads: ${res.savedFileName}`
+          : 'Complete JSON backup downloaded!',
+        'success'
+      );
     } catch (err: any) {
       showNotification(err.message || 'Error exporting backup', 'error');
     } finally {

@@ -152,6 +152,13 @@ export const translations = {
     enablePin: 'Enable PIN lock on launch',
     saveSettings: 'Save Society Settings',
     settingsSaved: 'Settings saved successfully!',
+    societyBankTitle: 'Society Bank Accounts',
+    societyBankDesc: 'Bank account details printed on Member Disbursement and Incentive Payout sheets.',
+    bankNameLabel: 'Bank Name',
+    branchNameLabel: 'Branch Name',
+    accountNumberLabel: 'Account Number',
+    ifscCodeLabel: 'IFSC Number',
+    addBankAccount: 'Add Another Bank Account',
 
     // Multiple Societies
     switchSociety: 'Switch Society',
@@ -355,6 +362,13 @@ export const translations = {
     enablePin: 'தொடக்கத்தில் PIN பூட்டை இயக்கு',
     saveSettings: 'அமைப்புகளை சேமிக்க',
     settingsSaved: 'அமைப்புகள் சேமிக்கப்பட்டன!',
+    societyBankTitle: 'சங்கத்தின் வங்கி கணக்கு விவரங்கள்',
+    societyBankDesc: 'பட்டுவாடா மற்றும் ஊக்கத்தொகை PDF அறிக்கைகளில் அச்சிடப்படும் சங்க வங்கி கணக்கு.',
+    bankNameLabel: 'வங்கி பெயர்',
+    branchNameLabel: 'கிளை பெயர் (Branch)',
+    accountNumberLabel: 'வங்கி கணக்கு எண்',
+    ifscCodeLabel: 'IFSC குறியீடு',
+    addBankAccount: 'மற்றொரு வங்கி கணக்கு சேர்க்க',
 
     // Multiple Societies
     switchSociety: 'சங்கத்தை மாற்றுக',

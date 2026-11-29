@@ -6,9 +6,11 @@ import {
   SocietySettings,
   Member,
   MemberPurchaseReport,
+  MemberIncentiveReport,
   HeadSummary,
 } from '../types';
-import { ALL_HEADS, getHeadByCode } from '../data/accountHeads';
+import { ALL_HEADS } from '../data/accountHeads';
+import { saveTextToDownloads, DownloadResult } from './fileDownload';
 
 export interface BackupData {
   version: string;
@@ -31,7 +33,7 @@ export async function createFullBackup(): Promise<string> {
   const members = await db.members.toArray();
 
   const backup: BackupData = {
-    version: '1.1.0',
+    version: '1.1.1',
     exportDate: new Date().toISOString(),
     societySettings,
     members,
@@ -44,18 +46,14 @@ export async function createFullBackup(): Promise<string> {
 }
 
 /**
- * Download a string content as a file on client side
+ * Download a string content as a file (directly into Android Downloads on Android, or via browser/Electron download).
  */
-export function downloadFile(content: string, fileName: string, contentType: string) {
-  const blob = new Blob([content], { type: contentType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+export async function downloadFile(
+  content: string,
+  fileName: string,
+  contentType: string
+): Promise<DownloadResult> {
+  return await saveTextToDownloads(content, fileName, contentType);
 }
 
 /**
@@ -245,6 +243,58 @@ export function exportMemberReportToCsv(
     String(report.totalEntries),
     report.totalLitres.toFixed(2),
     report.totalAmount.toFixed(2),
+  ]);
+
+  return '\uFEFF' + rows.map(r => r.join(',')).join('\n');
+}
+
+/**
+ * Export Periodic / Monthly Member Milk Incentive Payout report to UTF-8 BOM CSV
+ */
+export function exportMemberIncentiveToCsv(
+  report: MemberIncentiveReport,
+  lang: 'ta' | 'en' = 'en'
+): string {
+  const headers = [
+    lang === 'ta' ? 'வ.எண்' : 'S.No',
+    lang === 'ta' ? 'உறுப்பினர் எண்' : 'Member No',
+    lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name',
+    lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name',
+    lang === 'ta' ? 'வங்கி கணக்கு எண்' : 'Account No',
+    'IFSC Code',
+    lang === 'ta' ? 'நாட்கள்' : 'Collection Days',
+    lang === 'ta' ? 'மொத்த பால் (லி.)' : 'Poured Litres',
+    lang === 'ta' ? 'லிட்டர் ஊக்கத்தொகை (ரூ.)' : 'Rate / Litre (INR)',
+    lang === 'ta' ? 'ஊக்கத்தொகை (ரூ.)' : 'Incentive Amount (INR)',
+  ];
+
+  const rows: string[][] = [headers];
+  report.rows.forEach((r, idx) => {
+    rows.push([
+      String(idx + 1),
+      escapeCsvCell(r.memberNo),
+      escapeCsvCell(r.memberName),
+      escapeCsvCell(r.bankName || ''),
+      escapeCsvCell(r.bankAccountNo || ''),
+      escapeCsvCell(r.ifscCode || ''),
+      String(r.activeDays),
+      r.totalLitres.toFixed(2),
+      r.incentivePerLitre.toFixed(2),
+      r.incentiveAmount.toFixed(2),
+    ]);
+  });
+
+  rows.push([
+    '',
+    '',
+    escapeCsvCell(lang === 'ta' ? 'மொத்த ஊக்கத்தொகை (Total)' : 'Total Incentive Payable'),
+    '',
+    '',
+    '',
+    '',
+    report.totalLitres.toFixed(2),
+    report.incentivePerLitre.toFixed(2),
+    report.totalIncentiveAmount.toFixed(2),
   ]);
 
   return '\uFEFF' + rows.map(r => r.join(',')).join('\n');

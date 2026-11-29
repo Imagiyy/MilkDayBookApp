@@ -630,7 +630,7 @@ export const DailyEntryScreen: React.FC = () => {
     if (!dayEntry || !societySettings || generatingPdf) return;
     setGeneratingPdf(true);
     try {
-      await generateDailyDayBookPdf(
+      const res = await generateDailyDayBookPdf(
         {
           ...dayEntry,
           totalCredit: liveTotals.totalCredit,
@@ -642,6 +642,16 @@ export const DailyEntryScreen: React.FC = () => {
         CREDIT_HEADS,
         DEBIT_HEADS,
         language
+      );
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : language === 'ta'
+          ? 'தினசரி குறிப்பேடு PDF பதிவிறக்கம் செய்யப்பட்டது!'
+          : 'Day Book PDF downloaded!',
+        'success'
       );
     } catch (err: any) {
       showNotification(err.message || 'Failed to generate PDF', 'error');

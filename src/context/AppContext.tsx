@@ -7,7 +7,8 @@ import {
   getOrCreateSocietySettings, 
   createSociety as dbCreateSociety, 
   deleteSociety as dbDeleteSociety, 
-  createFinancialYear 
+  createFinancialYear,
+  syncSocietyBankFields,
 } from '../data/db';
 import { getCurrentFinancialYearStart } from '../utils/dateUtils';
 
@@ -182,14 +183,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateSocietySettings = async (settings: SocietySettings) => {
-    if (settings.id) {
-      await db.societySettings.put(settings);
+    const normalized = syncSocietyBankFields({
+      ...settings,
+      updatedAt: new Date().toISOString(),
+    });
+    if (normalized.id) {
+      await db.societySettings.put(normalized);
     } else {
-      const id = await db.societySettings.add(settings);
-      settings.id = id;
+      const id = await db.societySettings.add(normalized);
+      normalized.id = id;
     }
-    setSocietySettings(settings);
-    setCurrentSociety(settings);
+    setSocietySettings(normalized);
+    setCurrentSociety(normalized);
     await refreshSocieties();
     showNotification(t('settingsSaved'), 'success');
   };

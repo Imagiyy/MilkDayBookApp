@@ -15,6 +15,9 @@ import {
   MemberPurchaseReport,
   MemberAggregatedRow,
   MemberReportDailyItem,
+  MemberIncentiveReport,
+  MemberIncentiveRow,
+  SocietyBankAccount,
 } from '../types';
 import { CREDIT_HEADS, DEBIT_HEADS, ALL_HEADS, getHeadByCode } from './accountHeads';
 import { getDaysInFinancialYear, generateDatesForFinancialYear, getInclusiveDaysCount } from '../utils/dateUtils';
@@ -80,6 +83,52 @@ export async function getAllSocieties(): Promise<SocietySettings[]> {
 }
 
 /**
+ * Normalize and return configured Society Bank Accounts (supporting both array and legacy single fields).
+ */
+export function getSocietyBankAccounts(society?: SocietySettings | null): SocietyBankAccount[] {
+  if (!society) return [];
+  const rawList = society.bankAccounts && society.bankAccounts.length > 0
+    ? society.bankAccounts
+    : (society.bankName || society.bankBranch || society.bankAccountNo || society.ifscCode)
+      ? [
+          {
+            id: 'soc_bank_1',
+            bankName: society.bankName || '',
+            branchName: society.bankBranch || '',
+            accountNo: society.bankAccountNo || '',
+            ifscCode: society.ifscCode || '',
+          },
+        ]
+      : [];
+
+  return rawList
+    .map((acc, idx) => ({
+      id: acc.id || `soc_bank_${idx + 1}`,
+      bankName: (acc.bankName || '').trim(),
+      branchName: (acc.branchName || '').trim(),
+      accountNo: (acc.accountNo || '').trim(),
+      ifscCode: (acc.ifscCode || '').trim().toUpperCase(),
+    }))
+    .filter(acc => acc.bankName || acc.branchName || acc.accountNo || acc.ifscCode);
+}
+
+/**
+ * Sync bankAccounts array and primary top-level bank fields on SocietySettings before persistence.
+ */
+export function syncSocietyBankFields(settings: SocietySettings): SocietySettings {
+  const accounts = getSocietyBankAccounts(settings);
+  const primary = accounts[0];
+  return {
+    ...settings,
+    bankName: primary?.bankName || '',
+    bankBranch: primary?.branchName || '',
+    bankAccountNo: primary?.accountNo || '',
+    ifscCode: primary?.ifscCode || '',
+    bankAccounts: accounts,
+  };
+}
+
+/**
  * Initialize default society settings if not present
  */
 export async function getOrCreateSocietySettings(societyId?: number): Promise<SocietySettings> {
@@ -101,6 +150,11 @@ export async function getOrCreateSocietySettings(societyId?: number): Promise<So
     secretaryName: '',
     presidentName: '',
     contactNumber: '',
+    bankName: '',
+    bankBranch: '',
+    bankAccountNo: '',
+    ifscCode: '',
+    bankAccounts: [],
     usePin: false,
     createdAt: now,
     updatedAt: now,
@@ -114,7 +168,7 @@ export async function getOrCreateSocietySettings(societyId?: number): Promise<So
  */
 export async function createSociety(data: Partial<SocietySettings>): Promise<SocietySettings> {
   const now = new Date().toISOString();
-  const newSoc: SocietySettings = {
+  const baseSoc: SocietySettings = {
     societyNameTa: data.societyNameTa?.trim() || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்',
     societyNameEn: data.societyNameEn?.trim() || 'Milk Producers Co-op Society',
     registrationNumber: data.registrationNumber?.trim() || '',
@@ -123,11 +177,17 @@ export async function createSociety(data: Partial<SocietySettings>): Promise<Soc
     secretaryName: data.secretaryName?.trim() || '',
     presidentName: data.presidentName?.trim() || '',
     contactNumber: data.contactNumber?.trim() || '',
+    bankName: data.bankName?.trim() || '',
+    bankBranch: data.bankBranch?.trim() || '',
+    bankAccountNo: data.bankAccountNo?.trim() || '',
+    ifscCode: data.ifscCode?.trim().toUpperCase() || '',
+    bankAccounts: data.bankAccounts,
     usePin: !!data.usePin,
     appPin: data.appPin || '',
     createdAt: now,
     updatedAt: now,
   };
+  const newSoc = syncSocietyBankFields(baseSoc);
   const id = await db.societySettings.add(newSoc);
   return { ...newSoc, id };
 }
@@ -1167,5 +1227,61 @@ export async function getMemberPurchaseReport(
     unassignedAmount: unassignedAmount.toNumber(),
     rows,
   };
+}
+
+/**
+ * Compute common per-litre member incentive payout from an aggregated MemberPurchaseReport.
+ */
+export function buildMemberIncentiveReport(
+  purchaseReport: MemberPurchaseReport,
+  incentivePerLitre: number
+): MemberIncentiveReport {
+  if (!Number.isFinite(incentivePerLitre) || incentivePerLitre < 0) {
+    throw new Error('Incentive amount per litre must be zero or positive.');
+  }
+
+  const cleanRate = Math.round((incentivePerLitre + Number.EPSILON) * 1000) / 1000;
+  const rows: MemberIncentiveRow[] = purchaseReport.rows.map(r => {
+    const incentiveAmount = round2(Math.round((r.totalLitres * cleanRate + 1e-9) * 100) / 100);
+    return {
+      ...r,
+      incentivePerLitre: cleanRate,
+      incentiveAmount,
+    };
+  });
+
+  const totalIncentiveAmount = safeSum(rows.map(r => r.incentiveAmount));
+
+  return {
+    society: purchaseReport.society,
+    fromDate: purchaseReport.fromDate,
+    toDate: purchaseReport.toDate,
+    intervalDays: purchaseReport.intervalDays,
+    incentivePerLitre: cleanRate,
+    totalMembers: purchaseReport.totalMembers,
+    totalEntries: purchaseReport.totalEntries,
+    totalLitres: purchaseReport.totalLitres,
+    totalPurchaseAmount: purchaseReport.totalAmount,
+    totalIncentiveAmount,
+    unassignedLitres: purchaseReport.unassignedLitres,
+    unassignedAmount: purchaseReport.unassignedAmount,
+    rows,
+  };
+}
+
+/**
+ * Aggregate poured litres for a society over [fromDate, toDate] and compute per-litre incentive payout.
+ */
+export async function getMemberIncentiveReport(
+  societyId: number,
+  fromDate: string,
+  toDate: string,
+  incentivePerLitre: number
+): Promise<MemberIncentiveReport> {
+  if (!Number.isFinite(incentivePerLitre) || incentivePerLitre <= 0) {
+    throw new Error('Please enter a valid positive incentive amount per litre.');
+  }
+  const purchaseReport = await getMemberPurchaseReport(societyId, fromDate, toDate);
+  return buildMemberIncentiveReport(purchaseReport, incentivePerLitre);
 }
 

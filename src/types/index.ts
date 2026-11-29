@@ -110,6 +110,27 @@ export interface MemberPurchaseReport {
   rows: MemberAggregatedRow[];
 }
 
+export interface MemberIncentiveRow extends MemberAggregatedRow {
+  incentivePerLitre: number;
+  incentiveAmount: number;
+}
+
+export interface MemberIncentiveReport {
+  society?: SocietySettings;
+  fromDate: string;
+  toDate: string;
+  intervalDays: number;
+  incentivePerLitre: number;
+  totalMembers: number;
+  totalEntries: number;
+  totalLitres: number;
+  totalPurchaseAmount: number;
+  totalIncentiveAmount: number;
+  unassignedLitres: number;
+  unassignedAmount: number;
+  rows: MemberIncentiveRow[];
+}
+
 export interface DayEntry {
   id?: number;
   societyId?: number;
@@ -143,6 +164,14 @@ export interface DayEntry {
   updatedAt: string;
 }
 
+export interface SocietyBankAccount {
+  id: string;
+  bankName: string;
+  branchName: string;
+  accountNo: string;
+  ifscCode: string;
+}
+
 export interface SocietySettings {
   id?: number;
   societyNameTa: string;
@@ -153,6 +182,11 @@ export interface SocietySettings {
   secretaryName: string;
   presidentName: string;
   contactNumber: string;
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNo?: string;
+  ifscCode?: string;
+  bankAccounts?: SocietyBankAccount[];
   appPin?: string;
   usePin: boolean;
   customHeadNames?: Record<string, { nameEn?: string; nameTa?: string }>;

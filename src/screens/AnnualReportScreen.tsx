@@ -73,7 +73,17 @@ export const AnnualReportScreen: React.FC = () => {
     if (!report || generatingPdf) return;
     setGeneratingPdf(true);
     try {
-      await generateAnnualReportPdf(report, language);
+      const res = await generateAnnualReportPdf(report, language);
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : language === 'ta'
+          ? 'ஆண்டு அறிக்கை PDF பதிவிறக்கம் செய்யப்பட்டது!'
+          : 'Annual Report PDF downloaded!',
+        'success'
+      );
     } catch (err: any) {
       showNotification(err.message || 'PDF generation failed', 'error');
     } finally {
@@ -85,8 +95,19 @@ export const AnnualReportScreen: React.FC = () => {
     if (!currentFinancialYear?.id) return;
     try {
       const csv = await exportYearToCsv(currentFinancialYear.id, language);
-      downloadFile(csv, `DayBook_${currentFinancialYear.name}.csv`, 'text/csv;charset=utf-8;');
-      showNotification('CSV exported successfully for Microsoft Excel!', 'success');
+      const res = await downloadFile(
+        csv,
+        `DayBook_${currentFinancialYear.name}.csv`,
+        'text/csv;charset=utf-8;'
+      );
+      showNotification(
+        res.location === 'android_downloads'
+          ? language === 'ta'
+            ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+            : `Saved to Downloads: ${res.savedFileName}`
+          : 'CSV exported successfully for Microsoft Excel!',
+        'success'
+      );
     } catch (err: any) {
       showNotification(err.message || 'Export error', 'error');
     }
@@ -495,7 +516,15 @@ export const AnnualReportScreen: React.FC = () => {
             if (generatingPdf) return;
             setGeneratingPdf(true);
             try {
-              await generateCategoryHeadsDetailPdf(report, 'credit', language);
+              const res = await generateCategoryHeadsDetailPdf(report, 'credit', language);
+              if (res.location === 'android_downloads') {
+                showNotification(
+                  language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`,
+                  'success'
+                );
+              }
             } catch (err: any) {
               showNotification(err.message || 'PDF generation failed', 'error');
             } finally {
@@ -506,35 +535,65 @@ export const AnnualReportScreen: React.FC = () => {
             if (generatingPdf) return;
             setGeneratingPdf(true);
             try {
-              await generateHeadDetailPdf(report, summary, language);
+              const res = await generateHeadDetailPdf(report, summary, language);
+              if (res.location === 'android_downloads') {
+                showNotification(
+                  language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`,
+                  'success'
+                );
+              }
             } catch (err: any) {
               showNotification(err.message || 'PDF generation failed', 'error');
             } finally {
               setGeneratingPdf(false);
             }
           }}
-          onExportCategoryCsv={() => {
-            const csv = exportCategoryHeadsDetailToCsv(
-              report.financialYear.name,
-              report.creditSummaries,
-              'credit',
-              language
-            );
-            downloadFile(
-              csv,
-              `Credit_AuditLedger_${report.financialYear.name}.csv`,
-              'text/csv;charset=utf-8;'
-            );
-            showNotification('Credit heads audit CSV exported!', 'success');
+          onExportCategoryCsv={async () => {
+            try {
+              const csv = exportCategoryHeadsDetailToCsv(
+                report.financialYear.name,
+                report.creditSummaries,
+                'credit',
+                language
+              );
+              const res = await downloadFile(
+                csv,
+                `Credit_AuditLedger_${report.financialYear.name}.csv`,
+                'text/csv;charset=utf-8;'
+              );
+              showNotification(
+                res.location === 'android_downloads'
+                  ? language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`
+                  : 'Credit heads audit CSV exported!',
+                'success'
+              );
+            } catch (err: any) {
+              showNotification(err.message || 'CSV export failed', 'error');
+            }
           }}
-          onExportHeadCsv={summary => {
-            const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
-            downloadFile(
-              csv,
-              `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
-              'text/csv;charset=utf-8;'
-            );
-            showNotification(`${summary.head.code} audit CSV exported!`, 'success');
+          onExportHeadCsv={async summary => {
+            try {
+              const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
+              const res = await downloadFile(
+                csv,
+                `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
+                'text/csv;charset=utf-8;'
+              );
+              showNotification(
+                res.location === 'android_downloads'
+                  ? language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`
+                  : `${summary.head.code} audit CSV exported!`,
+                'success'
+              );
+            } catch (err: any) {
+              showNotification(err.message || 'CSV export failed', 'error');
+            }
           }}
           onJumpToDate={date => {
             setSelectedDate(date);
@@ -557,7 +616,15 @@ export const AnnualReportScreen: React.FC = () => {
             if (generatingPdf) return;
             setGeneratingPdf(true);
             try {
-              await generateCategoryHeadsDetailPdf(report, 'debit', language);
+              const res = await generateCategoryHeadsDetailPdf(report, 'debit', language);
+              if (res.location === 'android_downloads') {
+                showNotification(
+                  language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`,
+                  'success'
+                );
+              }
             } catch (err: any) {
               showNotification(err.message || 'PDF generation failed', 'error');
             } finally {
@@ -568,35 +635,65 @@ export const AnnualReportScreen: React.FC = () => {
             if (generatingPdf) return;
             setGeneratingPdf(true);
             try {
-              await generateHeadDetailPdf(report, summary, language);
+              const res = await generateHeadDetailPdf(report, summary, language);
+              if (res.location === 'android_downloads') {
+                showNotification(
+                  language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`,
+                  'success'
+                );
+              }
             } catch (err: any) {
               showNotification(err.message || 'PDF generation failed', 'error');
             } finally {
               setGeneratingPdf(false);
             }
           }}
-          onExportCategoryCsv={() => {
-            const csv = exportCategoryHeadsDetailToCsv(
-              report.financialYear.name,
-              report.debitSummaries,
-              'debit',
-              language
-            );
-            downloadFile(
-              csv,
-              `Debit_AuditLedger_${report.financialYear.name}.csv`,
-              'text/csv;charset=utf-8;'
-            );
-            showNotification('Debit heads audit CSV exported!', 'success');
+          onExportCategoryCsv={async () => {
+            try {
+              const csv = exportCategoryHeadsDetailToCsv(
+                report.financialYear.name,
+                report.debitSummaries,
+                'debit',
+                language
+              );
+              const res = await downloadFile(
+                csv,
+                `Debit_AuditLedger_${report.financialYear.name}.csv`,
+                'text/csv;charset=utf-8;'
+              );
+              showNotification(
+                res.location === 'android_downloads'
+                  ? language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`
+                  : 'Debit heads audit CSV exported!',
+                'success'
+              );
+            } catch (err: any) {
+              showNotification(err.message || 'CSV export failed', 'error');
+            }
           }}
-          onExportHeadCsv={summary => {
-            const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
-            downloadFile(
-              csv,
-              `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
-              'text/csv;charset=utf-8;'
-            );
-            showNotification(`${summary.head.code} audit CSV exported!`, 'success');
+          onExportHeadCsv={async summary => {
+            try {
+              const csv = exportHeadDetailToCsv(report.financialYear.name, summary, language);
+              const res = await downloadFile(
+                csv,
+                `HeadAudit_${summary.head.code}_${report.financialYear.name}.csv`,
+                'text/csv;charset=utf-8;'
+              );
+              showNotification(
+                res.location === 'android_downloads'
+                  ? language === 'ta'
+                    ? `Downloads-ல் சேமிக்கப்பட்டது: ${res.savedFileName}`
+                    : `Saved to Downloads: ${res.savedFileName}`
+                  : `${summary.head.code} audit CSV exported!`,
+                'success'
+              );
+            } catch (err: any) {
+              showNotification(err.message || 'CSV export failed', 'error');
+            }
           }}
           onJumpToDate={date => {
             setSelectedDate(date);
