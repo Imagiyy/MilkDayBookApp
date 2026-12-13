@@ -2,12 +2,12 @@ Unicode True
 SetCompressor /SOLID lzma
 
 !define APP_NAME "Milk Day Book Lite"
-!define APP_VERSION "1.1.1"
+!define APP_VERSION "1.1.2"
 !define APP_PUBLISHER "Imagiyy"
 !define APP_COPYRIGHT "Copyright © 2026 Imagiyy"
 
 Name "${APP_NAME}"
-OutFile "../release-desktop/Milk.Day.Book.Lite.1.1.1.exe"
+OutFile "../release-desktop/Milk.Day.Book.Lite.1.1.2.exe"
 Icon "icon.ico"
 SilentInstall silent
 RequestExecutionLevel user
