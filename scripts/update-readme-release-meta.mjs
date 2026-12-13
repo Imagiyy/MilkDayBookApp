@@ -141,6 +141,23 @@ export function syncVersionFiles(version, androidVersionCode, rootDir = ROOT_DIR
     fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
   }
 
+  const lockPath = path.join(rootDir, 'package-lock.json');
+  if (fs.existsSync(lockPath)) {
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    let lockChanged = false;
+    if (lock.version !== version) {
+      lock.version = version;
+      lockChanged = true;
+    }
+    if (lock.packages?.[''] && lock.packages[''].version !== version) {
+      lock.packages[''].version = version;
+      lockChanged = true;
+    }
+    if (lockChanged) {
+      fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n');
+    }
+  }
+
   const nsiPath = path.join(rootDir, 'build/build_lite.nsi');
   let nsi = fs.readFileSync(nsiPath, 'utf8');
   nsi = nsi.replace(/!define APP_VERSION "[^"]+"/, `!define APP_VERSION "${version}"`);

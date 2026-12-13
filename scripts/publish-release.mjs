@@ -53,7 +53,8 @@ function readCurrentAndroidVersionCode() {
 }
 
 function parseTestCount(output) {
-  const m = output.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const clean = output.replace(/\x1B\[[0-9;]*[mK]/g, '');
+  const m = clean.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
   return m ? Number(m[1]) : undefined;
 }
 
@@ -172,17 +173,22 @@ function main() {
     const stagedFiles = fs.readdirSync(tmpStage).map(name => path.join(tmpStage, name));
 
     const tag = `v${targetVersion}`;
-    const existingTag = capture('gh', [
-      'release',
-      'view',
-      tag,
-      '--repo',
-      PUBLIC_REPO,
-      '--json',
-      'tagName',
-      '--jq',
-      '.tagName // ""',
-    ]);
+    let existingTag = '';
+    try {
+      existingTag = capture('gh', [
+        'release',
+        'view',
+        tag,
+        '--repo',
+        PUBLIC_REPO,
+        '--json',
+        'tagName',
+        '--jq',
+        '.tagName // ""',
+      ]);
+    } catch {
+      existingTag = '';
+    }
 
     if (existingTag === tag) {
       run('gh', ['release', 'upload', tag, '--repo', PUBLIC_REPO, '--clobber', ...stagedFiles]);
