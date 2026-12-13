@@ -18,9 +18,12 @@ import {
   getMemberPurchaseReport,
   getSocietyBankAccounts,
   syncSocietyBankFields,
+  buildMemberDisbursementReport,
   buildMemberIncentiveReport,
   getMemberIncentiveReport,
+  getSavedOtherHeadDescriptions,
 } from '../data/db';
+import { buildMemberDisbursementPdfSections } from '../utils/pdfGenerator';
 import {
   createFullBackup,
   restoreBackup,
@@ -947,6 +950,242 @@ describe('Milk Producers Cooperative Society Day Book Tests', () => {
     expect(Array.from(decodedBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
     const roundTripped = new TextDecoder('utf-8', { ignoreBOM: true }).decode(decodedBytes);
     expect(roundTripped).toBe(tamilCsv);
+  });
+
+  // Test Case 27: Bank payout manual per-member deductions, validation & CSV output
+  it('TC27: buildMemberDisbursementReport applies per-member deductions accurately and enforces validation', async () => {
+    const soc = await createSociety({
+      societyNameTa: 'பட்டுவாடா சங்கம்',
+      societyNameEn: 'Disbursement MPCS',
+    });
+    const fy = await createFinancialYear(2026, 0, soc.id!);
+
+    const m1 = await createMember({
+      societyId: soc.id!,
+      memberNo: '01',
+      name: 'Selvam',
+      bankName: 'SBI',
+      bankAccountNo: '900100200300',
+      ifscCode: 'SBIN0000333',
+    });
+    const m2 = await createMember({
+      societyId: soc.id!,
+      memberNo: '02',
+      name: 'Mala',
+      bankName: 'Canara Bank',
+      bankAccountNo: '800100200300',
+      ifscCode: 'CNRB0000444',
+    });
+    const m3 = await createMember({
+      societyId: soc.id!,
+      memberNo: '03',
+      name: 'Raja',
+      bankName: 'IOB',
+      bankAccountNo: '700100200300',
+      ifscCode: 'IOBA0000555',
+    });
+
+    const entry = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-10' }).first();
+    await saveDayEntryWithHeads(
+      {
+        ...entry!,
+        memberPurchases: [
+          { id: 'd1', memberId: m1.id, memberNo: '01', memberName: 'Selvam', litres: 25, amount: 892.55 },
+          { id: 'd2', memberId: m2.id, memberNo: '02', memberName: 'Mala', litres: 12, amount: 420.00 },
+          { id: 'd3', memberId: m3.id, memberNo: '03', memberName: 'Raja', litres: 10, amount: 350.25 },
+        ],
+      },
+      {}
+    );
+
+    const purchaseReport = await getMemberPurchaseReport(soc.id!, '2026-04-01', '2026-04-10');
+    const rSelvam = purchaseReport.rows.find(r => r.memberNo === '01')!;
+    const rMala = purchaseReport.rows.find(r => r.memberNo === '02')!;
+    const rRaja = purchaseReport.rows.find(r => r.memberNo === '03')!;
+
+    // Apply partial deduction to Selvam, exact full deduction to Mala (net = 0), none to Raja
+    const disbursement = buildMemberDisbursementReport(purchaseReport, {
+      [rSelvam.key]: 142.30,
+      [rMala.key]: 420.00,
+    });
+
+    expect(disbursement.totalDueAmount).toBe(1662.80);
+    expect(disbursement.totalDeductionAmount).toBe(562.30);
+    expect(disbursement.totalNetPayableAmount).toBe(1100.50);
+
+    const rowSelvam = disbursement.rows.find(r => r.memberNo === '01')!;
+    const rowMala = disbursement.rows.find(r => r.memberNo === '02')!;
+    const rowRaja = disbursement.rows.find(r => r.memberNo === '03')!;
+
+    expect(rowSelvam.dueAmount).toBe(892.55);
+    expect(rowSelvam.deductionAmount).toBe(142.30);
+    expect(rowSelvam.netPayableAmount).toBe(750.25);
+
+    expect(rowMala.dueAmount).toBe(420.00);
+    expect(rowMala.deductionAmount).toBe(420.00);
+    expect(rowMala.netPayableAmount).toBe(0);
+
+    expect(rowRaja.dueAmount).toBe(350.25);
+    expect(rowRaja.deductionAmount).toBe(0);
+    expect(rowRaja.netPayableAmount).toBe(350.25);
+
+    // Reject negative deduction or deduction exceeding due amount
+    expect(() =>
+      buildMemberDisbursementReport(purchaseReport, { [rSelvam.key]: -10 })
+    ).toThrow(/invalid deduction/i);
+    expect(() =>
+      buildMemberDisbursementReport(purchaseReport, { [rRaja.key]: 350.26 })
+    ).toThrow(/exceed/i);
+
+    // Verify Bank CSV includes separate Due, Deduction, and Disbursement columns & net totals
+    const csv = exportMemberReportToCsv(disbursement, 'en');
+    expect(csv).toContain('Due Amount (INR)');
+    expect(csv).toContain('Deduction (INR)');
+    expect(csv).toContain('Disbursement Amount (INR)');
+    expect(csv).toContain('892.55');
+    expect(csv).toContain('142.30');
+    expect(csv).toContain('750.25');
+    expect(csv).toContain('1662.80');
+    expect(csv).toContain('562.30');
+    expect(csv).toContain('1100.50');
+  });
+
+  // Test Case 28: Persisted Other Credit / Other Debit dropdown descriptions across days & societies
+  it('TC28: getSavedOtherHeadDescriptions collects deduplicated custom credit and debit items across all days per society', async () => {
+    const socA = await createSociety({
+      societyNameTa: 'சங்கம் A',
+      societyNameEn: 'Society A',
+    });
+    const socB = await createSociety({
+      societyNameTa: 'சங்கம் B',
+      societyNameEn: 'Society B',
+    });
+    const fyA = await createFinancialYear(2026, 0, socA.id!);
+    const fyB = await createFinancialYear(2026, 0, socB.id!);
+
+    const d1 = await db.dayEntries.where({ financialYearId: fyA.id!, date: '2026-04-01' }).first();
+    const d2 = await db.dayEntries.where({ financialYearId: fyA.id!, date: '2026-04-05' }).first();
+    const dB = await db.dayEntries.where({ financialYearId: fyB.id!, date: '2026-04-01' }).first();
+
+    await saveDayEntryWithHeads(d1!, {
+      C17: { amount: 400, description: '  gunny   bag sales ' },
+      C17_2: { amount: 150, description: 'Old Register Sale' },
+      D29: { amount: 200, description: 'Audit Stationery' },
+    });
+
+    await saveDayEntryWithHeads(d2!, {
+      // Newer casing should win on deduplication
+      C17: { amount: 300, description: 'Gunny Bag Sales' },
+      D29: { amount: 120, description: 'Office Tea Expenses' },
+      D29_2: { amount: 50, description: 'audit stationery' },
+    });
+
+    await saveDayEntryWithHeads(dB!, {
+      C17: { amount: 900, description: 'Society B Grant' },
+      D29: { amount: 100, description: 'Society B Rent' },
+    });
+
+    const savedA = await getSavedOtherHeadDescriptions(socA.id!, fyA.id!);
+    expect(savedA.credit).toEqual(['Gunny Bag Sales', 'Old Register Sale']);
+    expect(savedA.debit).toEqual(['audit stationery', 'Office Tea Expenses']);
+
+    const savedB = await getSavedOtherHeadDescriptions(socB.id!, fyB.id!);
+    expect(savedB.credit).toEqual(['Society B Grant']);
+    expect(savedB.debit).toEqual(['Society B Rent']);
+  });
+
+  // Test Case 29: Two-section Milk Payment PDF layout (Milk/Gross/Deduct/Net vs Bank/Net/Approval Signatures)
+  it('TC29: buildMemberDisbursementPdfSections separates Milk details from Bank remittance & approval signature columns', async () => {
+    const soc = await createSociety({
+      societyNameTa: 'பால் பிரிவு சங்கம்',
+      societyNameEn: 'Two Section MPCS',
+    });
+    const fy = await createFinancialYear(2026, 0, soc.id!);
+
+    const m1 = await createMember({
+      societyId: soc.id!,
+      memberNo: '01',
+      name: 'Aravind',
+      bankName: 'SBI',
+      bankAccountNo: '123456789012',
+      ifscCode: 'SBIN0000100',
+    });
+
+    const d1 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-01' }).first();
+    const d2 = await db.dayEntries.where({ financialYearId: fy.id!, date: '2026-04-02' }).first();
+
+    await saveDayEntryWithHeads(
+      {
+        ...d1!,
+        memberPurchases: [
+          { id: 'p1', memberId: m1.id, memberNo: '01', memberName: 'Aravind', litres: 10, amount: 350 },
+        ],
+      },
+      {}
+    );
+    await saveDayEntryWithHeads(
+      {
+        ...d2!,
+        memberPurchases: [
+          { id: 'p2', memberId: m1.id, memberNo: '01', memberName: 'Aravind', litres: 15, amount: 525 },
+        ],
+      },
+      {}
+    );
+
+    const purchaseReport = await getMemberPurchaseReport(soc.id!, '2026-04-01', '2026-04-10');
+    const rowKey = purchaseReport.rows[0].key;
+    const disbReport = buildMemberDisbursementReport(purchaseReport, { [rowKey]: 75 });
+
+    const { section1, section2 } = buildMemberDisbursementPdfSections(disbReport, 'en');
+
+    // Section 1 headers: Milk details, Gross, Deductions, Net (no bank columns)
+    const s1Labels = section1.columns.map(c => c.label);
+    expect(s1Labels).toContain('Days');
+    expect(s1Labels).toContain('Pours');
+    expect(s1Labels).toContain('Milk Qty (L)');
+    expect(s1Labels).toContain('Avg Rate');
+    expect(s1Labels).toContain('Gross (₹)');
+    expect(s1Labels).toContain('Deductions (₹)');
+    expect(s1Labels).toContain('Net (₹)');
+    expect(s1Labels.join(' ')).not.toMatch(/Bank Name|IFSC|Secretary/i);
+
+    const s1RowHtml = section1.rows[0].cells.join(' | ');
+    expect(s1RowHtml).toContain('Aravind');
+    expect(s1RowHtml).toContain('10.0 L');
+    expect(s1RowHtml).toContain('15.0 L');
+    expect(s1RowHtml).toContain('25.0 L');
+    expect(s1RowHtml).toContain('35.00');
+    expect(s1RowHtml).toContain('875.00');
+    expect(s1RowHtml).toContain('75.00');
+    expect(s1RowHtml).toContain('800.00');
+    expect(s1RowHtml).not.toContain('SBIN0000100');
+
+    // Section 2 headers: ONLY Name, Bank Name, Ac No, IFSC, Net Amount & Approval Signature columns
+    const s2Labels = section2.columns.map(c => c.label);
+    expect(s2Labels).toEqual([
+      'S.No',
+      'Member Name',
+      'Bank Name',
+      'Account No',
+      'IFSC Code',
+      'Net Amount (₹)',
+      'Secretary Sign.',
+      'President / E.O. Sign.',
+    ]);
+
+    const s2RowHtml = section2.rows[0].cells.join(' | ');
+    expect(s2RowHtml).toContain('Aravind');
+    expect(s2RowHtml).toContain('SBI');
+    expect(s2RowHtml).toContain('123456789012');
+    expect(s2RowHtml).toContain('SBIN0000100');
+    expect(s2RowHtml).toContain('800.00');
+    // Must not show gross, deductions, or milk litres in Section 2
+    expect(s2RowHtml).not.toContain('875.00');
+    expect(s2RowHtml).not.toContain('75.00');
+    expect(s2RowHtml).not.toContain('25.0 L');
+
+    expect(section2.footerRow.cells[5]).toContain('800.00');
   });
 });
 

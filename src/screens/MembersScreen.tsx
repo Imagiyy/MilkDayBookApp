@@ -5,6 +5,7 @@ import {
   deleteMember,
   getMemberPurchaseReport,
   getSocietyBankAccounts,
+  buildMemberDisbursementReport,
   buildMemberIncentiveReport,
 } from '../data/db';
 import { Member, MemberPurchaseReport } from '../types';
@@ -19,7 +20,7 @@ import {
   isFullCalendarMonth,
   getCurrentFinancialYearStart,
 } from '../utils/dateUtils';
-import { formatCurrency, formatLitres } from '../utils/decimal';
+import { Decimal, formatCurrency, formatLitres, round2, safeSum } from '../utils/decimal';
 import {
   generateMemberDisbursementPdf,
   generateMemberIncentivePdf,
@@ -47,9 +48,15 @@ import {
   IndianRupee,
   Award,
   X,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 
 type IntervalChoice = 7 | 10 | 15 | 'month' | 'custom';
+
+function getDeductionsStorageKey(societyId: number, fromDate: string, toDate: string): string {
+  return `milkdaybook_payout_deductions_${societyId}_${fromDate}_${toDate}`;
+}
 
 export const MembersScreen: React.FC = () => {
   const {
@@ -94,6 +101,10 @@ export const MembersScreen: React.FC = () => {
 
   // Society bank selection (used when multiple society bank accounts are configured)
   const [selectedSocietyBankId, setSelectedSocietyBankId] = useState<string>('all');
+
+  // Manual per-member deductions & Bank Payout Preview Modal
+  const [deductionInputs, setDeductionInputs] = useState<Record<string, string>>({});
+  const [isPayoutPreviewOpen, setIsPayoutPreviewOpen] = useState(false);
 
   // Monthly / Periodic Incentive Payout controls
   const [incentiveRateInput, setIncentiveRateInput] = useState<string>('');
@@ -167,6 +178,26 @@ export const MembersScreen: React.FC = () => {
     reloadReport();
   }, [societyId, fromDate, toDate, activeSociety?.updatedAt]);
 
+  useEffect(() => {
+    if (!societyId || !fromDate || !toDate) {
+      setDeductionInputs({});
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(getDeductionsStorageKey(societyId, fromDate, toDate));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setDeductionInputs(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Ignore malformed stored deductions
+    }
+    setDeductionInputs({});
+  }, [societyId, fromDate, toDate]);
+
   // Keep To Date synced cleanly whenever user picks 7 / 10 / 15 days, Month Wise, or changes From Date
   const handleSelectInterval = (choice: IntervalChoice) => {
     setIntervalChoice(choice);
@@ -217,6 +248,104 @@ export const MembersScreen: React.FC = () => {
     }
   };
 
+  const handleDeductionChange = (memberKey: string, val: string) => {
+    setDeductionInputs(prev => {
+      const next = { ...prev };
+      if (val === '') {
+        delete next[memberKey];
+      } else {
+        next[memberKey] = val;
+      }
+      if (societyId && fromDate && toDate) {
+        try {
+          if (Object.keys(next).length === 0) {
+            localStorage.removeItem(getDeductionsStorageKey(societyId, fromDate, toDate));
+          } else {
+            localStorage.setItem(getDeductionsStorageKey(societyId, fromDate, toDate), JSON.stringify(next));
+          }
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleClearDeductions = () => {
+    setDeductionInputs({});
+    if (societyId && fromDate && toDate) {
+      try {
+        localStorage.removeItem(getDeductionsStorageKey(societyId, fromDate, toDate));
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const payoutPreview = useMemo(() => {
+    if (!report) {
+      return {
+        rows: [] as {
+          row: MemberPurchaseReport['rows'][number];
+          dueAmount: number;
+          deductionAmount: number;
+          netPayableAmount: number;
+          error: string | null;
+        }[],
+        deductionsByKey: {} as Record<string, number>,
+        totalDue: 0,
+        totalDeduction: 0,
+        totalNet: 0,
+        hasError: false,
+      };
+    }
+
+    const deductionsByKey: Record<string, number> = {};
+    let hasError = false;
+    const rows = report.rows.map(row => {
+      const rawStr = (deductionInputs[row.key] ?? '').trim();
+      const dueAmount = round2(row.totalAmount);
+      let deductionAmount = 0;
+      let error: string | null = null;
+
+      if (rawStr !== '') {
+        const parsed = parseFloat(rawStr);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          error = language === 'ta' ? 'சரியான தொகையை உள்ளிடவும்' : 'Invalid amount';
+          hasError = true;
+        } else {
+          deductionAmount = round2(parsed);
+          if (deductionAmount - dueAmount > 0.005) {
+            error =
+              language === 'ta'
+                ? 'வரவுத் தொகையை விட அதிகம்'
+                : 'Exceeds due amount';
+            hasError = true;
+          }
+        }
+      }
+
+      deductionsByKey[row.key] = deductionAmount;
+      const netPayableAmount = new Decimal(dueAmount).sub(deductionAmount).toNumber();
+      return {
+        row,
+        dueAmount,
+        deductionAmount,
+        netPayableAmount,
+        error,
+      };
+    });
+
+    return {
+      rows,
+      deductionsByKey,
+      totalDue: safeSum(rows.map(r => r.dueAmount)),
+      totalDeduction: safeSum(rows.map(r => r.deductionAmount)),
+      totalNet: safeSum(rows.map(r => r.netPayableAmount)),
+      hasError,
+    };
+  }, [report, deductionInputs, language]);
+
   const selectedSocietyBanks = useMemo(() => {
     if (societyBankAccounts.length === 0) return [];
     if (selectedSocietyBankId === 'all') return societyBankAccounts;
@@ -249,14 +378,14 @@ export const MembersScreen: React.FC = () => {
   const filteredReportRows = useMemo(() => {
     if (!report) return [];
     const q = reportSearch.trim().toLowerCase();
-    if (!q) return report.rows;
-    return report.rows.filter(
-      r =>
-        r.memberNo.toLowerCase().includes(q) ||
-        r.memberName.toLowerCase().includes(q) ||
-        (r.bankAccountNo && r.bankAccountNo.toLowerCase().includes(q))
+    if (!q) return payoutPreview.rows;
+    return payoutPreview.rows.filter(
+      item =>
+        item.row.memberNo.toLowerCase().includes(q) ||
+        item.row.memberName.toLowerCase().includes(q) ||
+        (item.row.bankAccountNo && item.row.bankAccountNo.toLowerCase().includes(q))
     );
-  }, [report, reportSearch]);
+  }, [report, payoutPreview.rows, reportSearch]);
 
   const filteredDirectoryMembers = useMemo(() => {
     const q = directorySearch.trim().toLowerCase();
@@ -282,17 +411,36 @@ export const MembersScreen: React.FC = () => {
     return `${report.intervalDays} ${language === 'ta' ? 'நாட்கள்' : 'Days'}`;
   };
 
+  const handleOpenPayoutPreview = () => {
+    if (!report) return;
+    setIsPayoutPreviewOpen(true);
+  };
+
   const handleDownloadPdf = async () => {
     if (!report || generatingPdf) return;
+    if (payoutPreview.hasError) {
+      showNotification(
+        language === 'ta'
+          ? 'பிடித்தத் தொகை வரவுத் தொகையை விட அதிகமாக உள்ளது. சரிபார்க்கவும்.'
+          : 'Please fix invalid deductions (deduction cannot exceed due amount).',
+        'error'
+      );
+      return;
+    }
     setGeneratingPdf(true);
     try {
+      const disbursementReport = buildMemberDisbursementReport(
+        report,
+        payoutPreview.deductionsByKey
+      );
       const label = getPeriodLabel();
       const res = await generateMemberDisbursementPdf(
-        report,
+        disbursementReport,
         language,
         label,
         selectedSocietyBanks
       );
+      setIsPayoutPreviewOpen(false);
       showNotification(
         res.location === 'android_downloads'
           ? language === 'ta'
@@ -312,8 +460,21 @@ export const MembersScreen: React.FC = () => {
 
   const handleExportCsv = async () => {
     if (!report) return;
+    if (payoutPreview.hasError) {
+      showNotification(
+        language === 'ta'
+          ? 'பிடித்தத் தொகை வரவுத் தொகையை விட அதிகமாக உள்ளது. சரிபார்க்கவும்.'
+          : 'Please fix invalid deductions (deduction cannot exceed due amount).',
+        'error'
+      );
+      return;
+    }
     try {
-      const csv = exportMemberReportToCsv(report, language);
+      const disbursementReport = buildMemberDisbursementReport(
+        report,
+        payoutPreview.deductionsByKey
+      );
+      const csv = exportMemberReportToCsv(disbursementReport, language);
       const res = await downloadFile(
         csv,
         `Member_Disbursement_${report.fromDate}_to_${report.toDate}.csv`,
@@ -549,7 +710,7 @@ export const MembersScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  disabled={!report || report.rows.length === 0}
+                  disabled={!report || report.rows.length === 0 || payoutPreview.hasError}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition disabled:opacity-40"
                 >
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
@@ -558,8 +719,8 @@ export const MembersScreen: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={handleDownloadPdf}
-                  disabled={!report || generatingPdf}
+                  onClick={handleOpenPayoutPreview}
+                  disabled={!report || report.rows.length === 0 || generatingPdf}
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-md shadow-emerald-200 transition disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4" />
@@ -569,8 +730,8 @@ export const MembersScreen: React.FC = () => {
                         ? 'PDF தயாராகிறது...'
                         : 'Generating PDF...'
                       : language === 'ta'
-                      ? 'பட்டுவாடா PDF பதிவிறக்கு'
-                      : 'Download Bank Payout PDF'}
+                      ? 'வங்கி பட்டுவாடா & PDF'
+                      : 'Prepare Bank Payout PDF'}
                   </span>
                 </button>
               </div>
@@ -865,11 +1026,22 @@ export const MembersScreen: React.FC = () => {
               <div className="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-300 shadow-2xs">
                 <span className="text-[10px] font-bold text-emerald-800 uppercase flex items-center gap-1">
                   <IndianRupee className="w-3 h-3" />
-                  <span>{language === 'ta' ? 'வங்கி பட்டுவாடா' : 'Bank Payable'}</span>
+                  <span>{language === 'ta' ? 'நிகர வங்கி பட்டுவாடா' : 'Net Bank Payable'}</span>
                 </span>
-                <span className="text-base sm:text-lg font-black text-emerald-950 block mt-0.5 font-mono">
-                  {formatCurrency(report.totalAmount)}
+                <span
+                  className={`text-base sm:text-lg font-black block mt-0.5 font-mono ${
+                    payoutPreview.totalNet < 0 ? 'text-rose-700' : 'text-emerald-950'
+                  }`}
+                >
+                  {formatCurrency(payoutPreview.totalNet)}
                 </span>
+                {payoutPreview.totalDeduction > 0 && (
+                  <span className="text-[10px] text-emerald-800/80 font-mono block mt-0.5">
+                    {language === 'ta' ? 'வரவு' : 'Due'}: {formatCurrency(payoutPreview.totalDue)} −{' '}
+                    {language === 'ta' ? 'பிடித்தம்' : 'Ded'}:{' '}
+                    {formatCurrency(payoutPreview.totalDeduction)}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -888,25 +1060,56 @@ export const MembersScreen: React.FC = () => {
           {/* Aggregated Member Payout Table */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h3 className="font-bold text-sm sm:text-base text-slate-800">
-                {language === 'ta'
-                  ? 'உறுப்பினர் வாரியான கொள்முதல் தொகுப்பு'
-                  : 'Aggregated Member Milk Purchase & Bank Payout'}
-              </h3>
+              <div>
+                <h3 className="font-bold text-sm sm:text-base text-slate-800">
+                  {language === 'ta'
+                    ? 'உறுப்பினர் வாரியான கொள்முதல் & பிடித்தம் தொகுப்பு'
+                    : 'Aggregated Member Milk Purchase & Bank Payout'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {language === 'ta'
+                    ? 'தேவைப்பட்டால் உறுப்பினர் வாரியாக பிடித்தத் தொகையை உள்ளிட்டு நிகர வங்கி பட்டுவாடா PDF பதிவிறக்கவும்.'
+                    : 'Optionally enter per-member deductions below, or open Prepare Bank Payout PDF to review and download.'}
+                </p>
+              </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={reportSearch}
-                  onChange={e => setReportSearch(e.target.value)}
-                  placeholder={
-                    language === 'ta' ? 'உறுப்பினர் எண் / பெயர் தேடு...' : 'Filter by Member No / Name...'
-                  }
-                  className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-cyan-500 focus:outline-none"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                {(payoutPreview.totalDeduction > 0 || Object.keys(deductionInputs).length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleClearDeductions}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{language === 'ta' ? 'பிடித்தங்களை அழி' : 'Clear Deductions'}</span>
+                  </button>
+                )}
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={reportSearch}
+                    onChange={e => setReportSearch(e.target.value)}
+                    placeholder={
+                      language === 'ta' ? 'உறுப்பினர் எண் / பெயர் தேடு...' : 'Filter by Member No / Name...'
+                    }
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
+
+            {payoutPreview.hasError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  {language === 'ta'
+                    ? 'பிடித்தத் தொகை எதிர்மறையாகவோ அல்லது வரவுத் தொகையை விட அதிகமாகவோ இருக்கக் கூடாது. சிவப்பு நிறத்தில் உள்ளதைச் சரிபார்க்கவும்.'
+                    : 'One or more deductions are invalid (cannot be negative or exceed member due amount). Fix highlighted entries before exporting.'}
+                </span>
+              </div>
+            )}
 
             {loadingReport ? (
               <div className="p-8 text-center text-xs text-slate-500">Aggregating member records...</div>
@@ -918,7 +1121,7 @@ export const MembersScreen: React.FC = () => {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[780px]">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-[960px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px] uppercase">
                       <th className="py-2.5 px-2 w-10 text-center">#</th>
@@ -929,7 +1132,15 @@ export const MembersScreen: React.FC = () => {
                       <th className="py-2.5 px-2">IFSC Code</th>
                       <th className="py-2.5 px-2 text-center w-14">Days</th>
                       <th className="py-2.5 px-2 text-right w-24">Qty (L)</th>
-                      <th className="py-2.5 px-2 text-right w-28">Amount (₹)</th>
+                      <th className="py-2.5 px-2 text-right w-24">
+                        {language === 'ta' ? 'வரவு (₹)' : 'Due (₹)'}
+                      </th>
+                      <th className="py-2.5 px-2 text-right w-28 text-rose-700">
+                        {language === 'ta' ? 'பிடித்தம் (₹)' : 'Deduction (₹)'}
+                      </th>
+                      <th className="py-2.5 px-2 text-right w-28 text-emerald-800">
+                        {language === 'ta' ? 'பட்டுவாடா (₹)' : 'Disburse (₹)'}
+                      </th>
                       {incentiveReport && (
                         <th className="py-2.5 px-2 text-right w-28 text-amber-800">
                           {language === 'ta' ? 'ஊக்கத்தொகை' : 'Incentive (₹)'}
@@ -939,7 +1150,8 @@ export const MembersScreen: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredReportRows.map((row, idx) => {
+                    {filteredReportRows.map((item, idx) => {
+                      const { row, dueAmount, deductionAmount, netPayableAmount, error } = item;
                       const isExpanded = expandedMemberKey === row.key;
                       const incentiveRow = incentiveReport?.rows.find(ir => ir.key === row.key);
 
@@ -973,8 +1185,48 @@ export const MembersScreen: React.FC = () => {
                             <td className="py-2.5 px-2 text-right font-mono font-semibold text-cyan-900">
                               {formatLitres(row.totalLitres)}
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono font-extrabold text-emerald-800">
-                              {formatCurrency(row.totalAmount)}
+                            <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-700">
+                              {formatCurrency(dueAmount)}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                inputMode="decimal"
+                                value={deductionInputs[row.key] ?? ''}
+                                onChange={e => handleDeductionChange(row.key, e.target.value)}
+                                placeholder="0.00"
+                                aria-label={`Deduction for ${row.memberNo} ${row.memberName}`}
+                                className={`w-24 px-2 py-1 rounded-lg border text-right font-mono text-xs focus:ring-2 focus:outline-none ${
+                                  error
+                                    ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                                    : deductionAmount > 0
+                                    ? 'border-rose-300 bg-rose-50/40 text-rose-800 focus:ring-cyan-500'
+                                    : 'border-slate-300 bg-white text-slate-800 focus:ring-cyan-500'
+                                }`}
+                              />
+                              {error && (
+                                <div className="text-[10px] font-medium text-rose-600 mt-0.5 text-right">
+                                  {typeof error === 'string'
+                                    ? error
+                                    : language === 'ta'
+                                    ? 'தவறான பிடித்தம்'
+                                    : 'Invalid deduction'}
+                                </div>
+                              )}
+                            </td>
+                            <td
+                              className={`py-2.5 px-2 text-right font-mono font-extrabold ${
+                                error || netPayableAmount < 0
+                                  ? 'text-rose-700'
+                                  : 'text-emerald-800'
+                              }`}
+                            >
+                              {formatCurrency(netPayableAmount)}
                             </td>
                             {incentiveReport && (
                               <td className="py-2.5 px-2 text-right font-mono font-extrabold text-amber-800">
@@ -992,7 +1244,7 @@ export const MembersScreen: React.FC = () => {
 
                           {isExpanded && (
                             <tr className="bg-slate-50/80">
-                              <td colSpan={incentiveReport ? 11 : 10} className="px-4 py-3">
+                              <td colSpan={incentiveReport ? 13 : 12} className="px-4 py-3">
                                 <div className="text-[11px] font-bold text-slate-600 mb-1.5">
                                   {language === 'ta'
                                     ? 'நாள் வாரியான பால் கொள்முதல் விவரம்:'
@@ -1031,8 +1283,18 @@ export const MembersScreen: React.FC = () => {
                       <td className="py-3 px-2 text-right font-mono">
                         {formatLitres(report.totalLitres)}
                       </td>
-                      <td className="py-3 px-2 text-right font-mono text-base">
-                        {formatCurrency(report.totalAmount)}
+                      <td className="py-3 px-2 text-right font-mono text-sm">
+                        {formatCurrency(payoutPreview.totalDue)}
+                      </td>
+                      <td className="py-3 px-2 text-right font-mono text-sm text-rose-800">
+                        {formatCurrency(payoutPreview.totalDeduction)}
+                      </td>
+                      <td
+                        className={`py-3 px-2 text-right font-mono text-base ${
+                          payoutPreview.totalNet < 0 ? 'text-rose-700' : 'text-emerald-950'
+                        }`}
+                      >
+                        {formatCurrency(payoutPreview.totalNet)}
                       </td>
                       {incentiveReport && (
                         <td className="py-3 px-2 text-right font-mono text-base text-amber-900">
@@ -1316,6 +1578,273 @@ export const MembersScreen: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bank Payout Preview & Manual Deductions Modal */}
+      {isPayoutPreviewOpen && report && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
+            {/* Modal Header */}
+            <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Printer className="w-5 h-5 text-emerald-200 shrink-0" />
+                  <h3 className="font-bold text-base sm:text-lg truncate">
+                    {language === 'ta'
+                      ? 'வங்கி பட்டுவாடா முன்னோட்டம் & பிடித்தம்'
+                      : 'Bank Payout Preview & Deductions'}
+                  </h3>
+                </div>
+                <p className="text-xs text-emerald-100 mt-0.5">
+                  {formatDateShort(report.fromDate)} — {formatDateShort(report.toDate)} ({getPeriodLabel()}) ·{' '}
+                  {report.totalMembers} {language === 'ta' ? 'உறுப்பினர்கள்' : 'Members'}
+                </p>
+                {selectedSocietyBanks.length > 0 && (
+                  <p className="text-[11px] text-emerald-100/90 mt-1 flex items-center gap-1.5 flex-wrap">
+                    <Landmark className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+                    <span>
+                      {selectedSocietyBanks
+                        .map(
+                          acc =>
+                            `${acc.bankName}${acc.branchName ? ` (${acc.branchName})` : ''} · ${acc.accountNo}`
+                        )
+                        .join(' | ')}
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {(payoutPreview.totalDeduction > 0 || Object.keys(deductionInputs).length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleClearDeductions}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{language === 'ta' ? 'அழி' : 'Clear'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsPayoutPreviewOpen(false)}
+                  aria-label="Close payout preview"
+                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* KPI Summary Row */}
+            <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                  {language === 'ta' ? 'மொத்த வரவுத் தொகை' : 'Total Due Amount (Gross)'}
+                </span>
+                <span className="text-base sm:text-lg font-extrabold font-mono text-slate-900">
+                  {formatCurrency(payoutPreview.totalDue)}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200">
+                <span className="text-[10px] font-bold uppercase text-rose-700 block">
+                  {language === 'ta' ? 'மொத்த பிடித்தம் (-)' : 'Total Manual Deductions (-)'}
+                </span>
+                <span className="text-base sm:text-lg font-extrabold font-mono text-rose-800">
+                  {formatCurrency(payoutPreview.totalDeduction)}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300">
+                <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                  {language === 'ta' ? 'நிகர வங்கி பட்டுவாடா' : 'Net Bank Disbursement Payable'}
+                </span>
+                <span
+                  className={`text-base sm:text-lg font-black font-mono ${
+                    payoutPreview.totalNet < 0 ? 'text-rose-700' : 'text-emerald-950'
+                  }`}
+                >
+                  {formatCurrency(payoutPreview.totalNet)}
+                </span>
+              </div>
+            </div>
+
+            {/* Validation Warning */}
+            {payoutPreview.hasError && (
+              <div className="mx-4 sm:mx-6 mt-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  {language === 'ta'
+                    ? 'பிடித்தத் தொகை வரவுத் தொகையை விட அதிகமாகவோ எதிர்மறையாகவோ உள்ளது. PDF பதிவிறக்கும் முன் திருத்தவும்.'
+                    : 'Please fix invalid deductions (cannot be negative or exceed due amount) before downloading PDF or CSV.'}
+                </span>
+              </div>
+            )}
+
+            {/* Preview Table */}
+            <div className="flex-1 overflow-auto p-4 sm:p-6">
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse min-w-[880px]">
+                  <thead className="bg-slate-100 sticky top-0 z-10 border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase">
+                    <tr>
+                      <th className="py-2.5 px-2 w-10 text-center">#</th>
+                      <th className="py-2.5 px-2 w-20">Mem No</th>
+                      <th className="py-2.5 px-2">Member Name</th>
+                      <th className="py-2.5 px-2">Bank Name</th>
+                      <th className="py-2.5 px-2">Account No</th>
+                      <th className="py-2.5 px-2">IFSC Code</th>
+                      <th className="py-2.5 px-2 text-right w-20">Qty (L)</th>
+                      <th className="py-2.5 px-2 text-right w-24">
+                        {language === 'ta' ? 'வரவு (₹)' : 'Due (₹)'}
+                      </th>
+                      <th className="py-2.5 px-2 text-right w-32 text-rose-700">
+                        {language === 'ta' ? 'பிடித்தம் (₹)' : 'Deduction (₹)'}
+                      </th>
+                      <th className="py-2.5 px-2 text-right w-28 text-emerald-800">
+                        {language === 'ta' ? 'பட்டுவாடா (₹)' : 'Disburse (₹)'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {payoutPreview.rows.map((item, idx) => {
+                      const { row, dueAmount, deductionAmount, netPayableAmount, error } = item;
+                      return (
+                        <tr key={row.key} className="hover:bg-slate-50/80">
+                          <td className="py-2 px-2 text-center font-mono text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-2 font-mono font-bold text-cyan-800">
+                            {row.memberNo}
+                          </td>
+                          <td className="py-2 px-2 font-semibold text-slate-800">
+                            {row.memberName}
+                          </td>
+                          <td className="py-2 px-2 text-slate-700">
+                            {row.bankName || <span className="text-slate-400 italic">-</span>}
+                          </td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-700">
+                            {row.bankAccountNo || <span className="text-slate-400 italic font-sans">-</span>}
+                          </td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-700">
+                            {row.ifscCode || <span className="text-slate-400 italic font-sans">-</span>}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono text-cyan-900">
+                            {formatLitres(row.totalLitres)}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-semibold text-slate-800">
+                            {formatCurrency(dueAmount)}
+                          </td>
+                          <td className="py-1.5 px-2 text-right">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              inputMode="decimal"
+                              value={deductionInputs[row.key] ?? ''}
+                              onChange={e => handleDeductionChange(row.key, e.target.value)}
+                              placeholder="0.00"
+                              aria-label={`Preview deduction for ${row.memberNo} ${row.memberName}`}
+                              className={`w-24 px-2 py-1 rounded-lg border text-right font-mono text-xs focus:ring-2 focus:outline-none ${
+                                error
+                                  ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                                  : deductionAmount > 0
+                                  ? 'border-rose-300 bg-rose-50/40 text-rose-800 focus:ring-emerald-500'
+                                  : 'border-slate-300 bg-white text-slate-800 focus:ring-emerald-500'
+                              }`}
+                            />
+                            {error && (
+                              <div className="text-[10px] font-medium text-rose-600 mt-0.5 text-right">
+                                {typeof error === 'string'
+                                  ? error
+                                  : language === 'ta'
+                                  ? 'தவறான பிடித்தம்'
+                                  : 'Invalid'}
+                              </div>
+                            )}
+                          </td>
+                          <td
+                            className={`py-2 px-2 text-right font-mono font-extrabold ${
+                              error || netPayableAmount < 0 ? 'text-rose-700' : 'text-emerald-800'
+                            }`}
+                          >
+                            {formatCurrency(netPayableAmount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-emerald-50 border-t-2 border-emerald-300 font-bold text-emerald-950">
+                      <td colSpan={6} className="py-2.5 px-2 text-right">
+                        {language === 'ta'
+                          ? `மொத்தம் (${report.totalMembers} உறுப்பினர்கள்):`
+                          : `Totals (${report.totalMembers} Members):`}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {formatLitres(report.totalLitres)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {formatCurrency(payoutPreview.totalDue)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono text-rose-800">
+                        {formatCurrency(payoutPreview.totalDeduction)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-2 text-right font-mono text-sm ${
+                          payoutPreview.totalNet < 0 ? 'text-rose-700' : 'text-emerald-950'
+                        }`}
+                      >
+                        {formatCurrency(payoutPreview.totalNet)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 sm:px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setIsPayoutPreviewOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+              >
+                {language === 'ta' ? 'மூடு' : 'Close'}
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={payoutPreview.hasError || report.rows.length === 0}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition disabled:opacity-40"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  <span>{language === 'ta' ? 'பட்டுவாடா CSV' : 'Download Bank CSV'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={payoutPreview.hasError || report.rows.length === 0 || generatingPdf}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-200 transition disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>
+                    {generatingPdf
+                      ? language === 'ta'
+                        ? 'PDF தயாராகிறது...'
+                        : 'Generating PDF...'
+                      : language === 'ta'
+                      ? 'வங்கி பட்டுவாடா PDF பதிவிறக்கு'
+                      : 'Download Bank Payout PDF'}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

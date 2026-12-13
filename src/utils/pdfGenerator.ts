@@ -6,11 +6,16 @@ import {
   SocietySettings,
   SocietyBankAccount,
   MemberPurchaseReport,
+  MemberDisbursementReport,
   MemberIncentiveReport,
   HeadSummary,
 } from '../types';
-import { formatCurrency, formatLitres, Decimal } from './decimal';
-import { getMilkTotals, getSocietyBankAccounts } from '../data/db';
+import { formatCurrency, formatLitres, Decimal, round2 } from './decimal';
+import {
+  getMilkTotals,
+  getSocietyBankAccounts,
+  buildMemberDisbursementReport,
+} from '../data/db';
 import { formatDateShort, formatMonthYearLabel, isFullCalendarMonth } from './dateUtils';
 import { isAndroidNative, saveBinaryToDownloads, DownloadResult } from './fileDownload';
 import maruthamRegularDataUrl from '../assets/fonts/TAU-Marutham.ttf?inline';
@@ -254,15 +259,21 @@ class BorderedA4DocumentBuilder {
       container.appendChild(h);
     }
 
+    const isExtraWide = columns.length >= 10;
     const isWide = columns.length >= 8;
-    const cellPadding = isWide ? '3px 4px 5px 4px' : '3px 7px 6px 7px';
+    const cellPadding = isExtraWide
+      ? '3px 2.5px 4px 2.5px'
+      : isWide
+      ? '3px 4px 5px 4px'
+      : '3px 7px 6px 7px';
+    const fontSize = isExtraWide ? '7.8px' : isWide ? '8.5px' : '9.5px';
 
     const table = document.createElement('table');
     table.style.cssText = `
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      font-size: ${isWide ? '8.5px' : '9.5px'};
+      font-size: ${fontSize};
       line-height: 1.45;
       border: 1px solid #94a3b8;
     `;
@@ -313,8 +324,13 @@ class BorderedA4DocumentBuilder {
     const bg = options?.bg || '#ffffff';
     const color = options?.color || '#0f172a';
     const weight = options?.bold ? '700' : '400';
+    const isExtraWide = columns.length >= 10;
     const isWide = columns.length >= 8;
-    const cellPadding = isWide ? '3px 4px 5px 4px' : '3px 7px 6px 7px';
+    const cellPadding = isExtraWide
+      ? '3px 2.5px 4px 2.5px'
+      : isWide
+      ? '3px 4px 5px 4px'
+      : '3px 7px 6px 7px';
     tr.style.cssText = `background: ${bg}; color: ${color}; font-weight: ${weight};`;
 
     cells.forEach((cellHtml, idx) => {
@@ -407,6 +423,12 @@ class BorderedA4DocumentBuilder {
     }
   }
 
+  ensureFreshPage(): void {
+    if (this.currentPage.body.children.length > 0) {
+      this.startNewPage();
+    }
+  }
+
   async savePdf(fileName: string): Promise<DownloadResult> {
     try {
       const total = this.pages.length;
@@ -493,9 +515,20 @@ function buildSocietyHeaderHtml(
   `;
 }
 
-function buildSignaturesBlockHtml(society: SocietySettings | undefined, lang: 'ta' | 'en'): string {
+function buildSignaturesBlockHtml(
+  society: SocietySettings | undefined,
+  lang: 'ta' | 'en',
+  options?: { includeExecutiveOfficer?: boolean }
+): string {
   const secName = society?.secretaryName ? `(${escapeHtml(society.secretaryName)})` : '';
   const presName = society?.presidentName ? `(${escapeHtml(society.presidentName)})` : '';
+  const presTitle = options?.includeExecutiveOfficer
+    ? lang === 'ta'
+      ? 'தலைவர் / நிர்வாக அதிகாரி'
+      : 'President / Executive Officer'
+    : lang === 'ta'
+    ? 'தலைவர்'
+    : 'President';
 
   return `
     <div style="margin-top: 16px; padding-top: 28px; padding-bottom: 6px; border-top: 1px dashed #cbd5e1; width: 100%; box-sizing: border-box;">
@@ -513,7 +546,7 @@ function buildSignaturesBlockHtml(society: SocietySettings | undefined, lang: 't
         </div>
         <div style="text-align: center; width: 30%;">
           <div style="border-top: 1px solid #64748b; padding-top: 4px; font-weight: 700;">
-            ${lang === 'ta' ? 'தலைவர்' : 'President'}
+            ${presTitle}
           </div>
           ${presName ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${presName}</div>` : ''}
         </div>
@@ -1395,23 +1428,228 @@ function formatSocietyBankSummaryLine(accounts: SocietyBankAccount[], lang: 'ta'
   return `<div style="margin-top: 3px; font-weight: 700; color: #0f766e;">${escapeHtml(prefix)}: ${escapeHtml(formatted)}</div>`;
 }
 
+export interface MemberDisbursementTableSection {
+  title: string;
+  continuedTitle: string;
+  columns: TableColumn[];
+  rows: { cells: string[]; bg?: string; color?: string; bold?: boolean }[];
+  footerRow: { cells: string[]; bg: string; color: string };
+}
+
+/**
+ * Build the two separate sections for the Member Milk Payments PDF:
+ * - Section 1: All Milk details (Days, Pours, Daily breakdown, Qty (L), Avg Rate), Gross Amount, Deductions, Net Amount
+ * - Section 2: Bank Remittance & Approval Schedule showing ONLY Name, Bank Name, Account No, IFSC Code, Net Amount
+ *              and approval signature columns for Secretary & President / Executive Officer.
+ */
+export function buildMemberDisbursementPdfSections(
+  disbReport: MemberDisbursementReport,
+  lang: 'ta' | 'en' = 'en'
+): { section1: MemberDisbursementTableSection; section2: MemberDisbursementTableSection } {
+  const calcRate = (amount: number, litres: number) =>
+    litres > 0 ? round2(amount / litres) : 0;
+
+  // Section 1: All Milk details, Gross, Deductions, Net
+  const section1Columns: TableColumn[] = [
+    { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 4.5, align: 'center' },
+    { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 6.5, align: 'center' },
+    { label: lang === 'ta' ? 'உறுப்பினர் பெயர் & பால் விவரம்' : 'Member Name & Milk Log', widthPct: 23, align: 'left' },
+    { label: lang === 'ta' ? 'நாள்' : 'Days', widthPct: 5.5, align: 'center' },
+    { label: lang === 'ta' ? 'முறை' : 'Pours', widthPct: 5.5, align: 'center' },
+    { label: lang === 'ta' ? 'பால் (லி.)' : 'Milk Qty (L)', widthPct: 10.5, align: 'right' },
+    { label: lang === 'ta' ? 'சராசரி விலை' : 'Avg Rate', widthPct: 10, align: 'right' },
+    { label: lang === 'ta' ? 'மொத்த தொகை (₹)' : 'Gross (₹)', widthPct: 11.5, align: 'right' },
+    { label: lang === 'ta' ? 'பிடித்தம் (₹)' : 'Deductions (₹)', widthPct: 11, align: 'right' },
+    { label: lang === 'ta' ? 'நிகர தொகை (₹)' : 'Net (₹)', widthPct: 12, align: 'right' },
+  ];
+
+  const section1Rows =
+    disbReport.rows.length > 0
+      ? disbReport.rows.map((r, i) => {
+          const avgRate = calcRate(r.dueAmount, r.totalLitres);
+          const dailyParts = (r.dailyBreakdown || []).map(
+            d => `${formatDateShort(d.date)}: ${formatLitres(d.litres)}`
+          );
+          const dailyHtml =
+            dailyParts.length > 0
+              ? `<div style="font-size: 6.8px; color: #475569; margin-top: 1px; line-height: 1.25;">${escapeHtml(dailyParts.join(', '))}</div>`
+              : '';
+          return {
+            cells: [
+              escapeHtml(String(i + 1)),
+              escapeHtml(r.memberNo),
+              `<div style="font-weight: 600; color: #0f172a;">${escapeHtml(r.memberName)}</div>${dailyHtml}`,
+              escapeHtml(String(r.activeDays)),
+              escapeHtml(String(r.entriesCount)),
+              escapeHtml(formatLitres(r.totalLitres)),
+              escapeHtml(formatCurrency(avgRate)),
+              escapeHtml(formatCurrency(r.dueAmount)),
+              escapeHtml(formatCurrency(r.deductionAmount)),
+              `<strong>${escapeHtml(formatCurrency(r.netPayableAmount))}</strong>`,
+            ],
+            bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+          };
+        })
+      : [
+          {
+            cells: [
+              '-',
+              '-',
+              escapeHtml(
+                lang === 'ta'
+                  ? 'இந்தக் காலத்தில் உறுப்பினர் பால் கொள்முதல் பதிவுகள் இல்லை'
+                  : 'No member milk purchases recorded for this interval'
+              ),
+              '0',
+              '0',
+              escapeHtml(formatLitres(0)),
+              escapeHtml(formatCurrency(0)),
+              escapeHtml(formatCurrency(0)),
+              escapeHtml(formatCurrency(0)),
+              escapeHtml(formatCurrency(0)),
+            ],
+          },
+        ];
+
+  const section1: MemberDisbursementTableSection = {
+    title:
+      lang === 'ta'
+        ? 'பிரிவு 1: உறுப்பினர் பால் விவரம், மொத்த தொகை, பிடித்தம் & நிகர தொகை'
+        : 'Section 1: Milk Purchase Details, Gross Amount, Deductions & Net Payable',
+    continuedTitle:
+      lang === 'ta'
+        ? 'பிரிவு 1: பால் விவரம் & நிகர தொகை (தொடர்ச்சி)'
+        : 'Section 1: Milk Purchase & Deduction Details (cont.)',
+    columns: section1Columns,
+    rows: section1Rows,
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(String(disbReport.totalMembers)),
+        escapeHtml(lang === 'ta' ? 'மொத்தம் (Section 1 Total)' : 'Section 1 Grand Total'),
+        '',
+        escapeHtml(String(disbReport.totalEntries)),
+        escapeHtml(formatLitres(disbReport.totalLitres)),
+        escapeHtml(formatCurrency(calcRate(disbReport.totalDueAmount, disbReport.totalLitres))),
+        escapeHtml(formatCurrency(disbReport.totalDueAmount)),
+        escapeHtml(formatCurrency(disbReport.totalDeductionAmount)),
+        escapeHtml(formatCurrency(disbReport.totalNetPayableAmount)),
+      ],
+      bg: '#ecfeff',
+      color: '#164e63',
+    },
+  };
+
+  // Section 2: Only Name, Bank Name, Ac Number, IFSC Code, Net Amount + Approval Signature Columns
+  const section2Columns: TableColumn[] = [
+    { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 4.5, align: 'center' },
+    { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 17.5, align: 'left' },
+    { label: lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name', widthPct: 14, align: 'left' },
+    { label: lang === 'ta' ? 'கணக்கு எண்' : 'Account No', widthPct: 15.5, align: 'left' },
+    { label: lang === 'ta' ? 'IFSC குறியீடு' : 'IFSC Code', widthPct: 12, align: 'left' },
+    { label: lang === 'ta' ? 'நிகர தொகை (₹)' : 'Net Amount (₹)', widthPct: 12.5, align: 'right' },
+    { label: lang === 'ta' ? 'செயலாளர் கையொப்பம்' : 'Secretary Sign.', widthPct: 12, align: 'center' },
+    {
+      label: lang === 'ta' ? 'தலைவர் / நி.அ. கையொப்பம்' : 'President / E.O. Sign.',
+      widthPct: 12,
+      align: 'center',
+    },
+  ];
+
+  const signCellHtml = '<div style="min-height: 18px;">&nbsp;</div>';
+
+  const section2Rows =
+    disbReport.rows.length > 0
+      ? disbReport.rows.map((r, i) => ({
+          cells: [
+            escapeHtml(String(i + 1)),
+            `<strong>${escapeHtml(r.memberName)}</strong>`,
+            escapeHtml(r.bankName || '-'),
+            escapeHtml(r.bankAccountNo || '-'),
+            escapeHtml(r.ifscCode || '-'),
+            `<strong>${escapeHtml(formatCurrency(r.netPayableAmount))}</strong>`,
+            signCellHtml,
+            signCellHtml,
+          ],
+          bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
+        }))
+      : [
+          {
+            cells: [
+              '-',
+              escapeHtml(
+                lang === 'ta'
+                  ? 'இந்தக் காலத்தில் வங்கி பட்டுவாடா பதிவுகள் இல்லை'
+                  : 'No member payouts recorded for this interval'
+              ),
+              '-',
+              '-',
+              '-',
+              escapeHtml(formatCurrency(0)),
+              signCellHtml,
+              signCellHtml,
+            ],
+          },
+        ];
+
+  const section2: MemberDisbursementTableSection = {
+    title:
+      lang === 'ta'
+        ? 'பிரிவு 2: வங்கி பட்டுவாடா பட்டியல் & நிர்வாக ஒப்புதல் கையொப்பம்'
+        : 'Section 2: Bank Remittance Schedule & Official Approval Signatures',
+    continuedTitle:
+      lang === 'ta'
+        ? 'பிரிவு 2: வங்கி பட்டுவாடா பட்டியல் (தொடர்ச்சி)'
+        : 'Section 2: Bank Remittance Schedule (cont.)',
+    columns: section2Columns,
+    rows: section2Rows,
+    footerRow: {
+      cells: [
+        '',
+        escapeHtml(
+          lang === 'ta'
+            ? `மொத்தம் (${disbReport.totalMembers} உறுப்பினர்கள்)`
+            : `Grand Total (${disbReport.totalMembers} Members)`
+        ),
+        '',
+        '',
+        '',
+        escapeHtml(formatCurrency(disbReport.totalNetPayableAmount)),
+        '',
+        '',
+      ],
+      bg: '#dcfce7',
+      color: '#14532d',
+    },
+  };
+
+  return { section1, section2 };
+}
+
 /**
  * Generate A4 Member Milk Purchase & Bank Disbursement Statement PDF (7 / 10 / 15 Days)
- * using TAU-Marutham Unicode Tamil font inside a strictly bordered layout.
+ * structured into two clear sections:
+ * - Section 1: All Milk details, Gross amount, Deductions, and Net amount
+ * - Section 2: Member Name, Bank Name, Account No, IFSC Code, Net Amount & Secretary / President-EO approval signatures
  */
 export async function generateMemberDisbursementPdf(
-  report: MemberPurchaseReport,
+  report: MemberPurchaseReport | MemberDisbursementReport,
   lang: 'ta' | 'en' = 'en',
   intervalLabel?: string,
   selectedSocietyBankAccounts?: SocietyBankAccount[]
 ): Promise<DownloadResult> {
   await ensureMaruthamPdfFonts();
 
-  const fromDisplay = formatDateShort(report.fromDate);
-  const toDisplay = formatDateShort(report.toDate);
+  const disbReport: MemberDisbursementReport =
+    'totalNetPayableAmount' in report
+      ? report
+      : buildMemberDisbursementReport(report, {});
+
+  const fromDisplay = formatDateShort(disbReport.fromDate);
+  const toDisplay = formatDateShort(disbReport.toDate);
   const periodLabel = intervalLabel
     ? `${intervalLabel} (${fromDisplay} - ${toDisplay})`
-    : `${fromDisplay} - ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`;
+    : `${fromDisplay} - ${toDisplay} (${disbReport.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`;
 
   const heading =
     lang === 'ta'
@@ -1420,11 +1658,11 @@ export async function generateMemberDisbursementPdf(
 
   const socName =
     lang === 'ta'
-      ? report.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
-      : report.society?.societyNameEn || 'Milk Producers Cooperative Society';
+      ? disbReport.society?.societyNameTa || 'பால் உற்பத்தியாளர்கள் கூட்டுறவு சங்கம்'
+      : disbReport.society?.societyNameEn || 'Milk Producers Cooperative Society';
 
   const builder = new BorderedA4DocumentBuilder(
-    buildSocietyHeaderHtml(report.society, heading, periodLabel, lang),
+    buildSocietyHeaderHtml(disbReport.society, heading, periodLabel, lang),
     `${socName}  •  ${periodLabel}`,
     lang
   );
@@ -1432,7 +1670,7 @@ export async function generateMemberDisbursementPdf(
   // 1. Society Bank Account Details (from Society Profile)
   const usedSocietyBanks = addSocietyBankAccountsTable(
     builder,
-    report.society,
+    disbReport.society,
     lang,
     selectedSocietyBankAccounts
   );
@@ -1450,26 +1688,40 @@ export async function generateMemberDisbursementPdf(
       {
         cells: [
           escapeHtml(lang === 'ta' ? 'கால அளவு (கணக்கு சுழற்சி)' : 'Collection Period'),
-          escapeHtml(`${fromDisplay} to ${toDisplay} (${report.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`),
+          escapeHtml(`${fromDisplay} to ${toDisplay} (${disbReport.intervalDays} ${lang === 'ta' ? 'நாட்கள்' : 'Days'})`),
         ],
       },
       {
         cells: [
           escapeHtml(lang === 'ta' ? 'பணம் பெறும் உறுப்பினர்கள் / பதிவுகள்' : 'Active Members / Collection Entries'),
-          escapeHtml(`${report.totalMembers} ${lang === 'ta' ? 'உறுப்பினர்கள்' : 'Members'} / ${report.totalEntries} ${lang === 'ta' ? 'பதிவுகள்' : 'Entries'}`),
+          escapeHtml(`${disbReport.totalMembers} ${lang === 'ta' ? 'உறுப்பினர்கள்' : 'Members'} / ${disbReport.totalEntries} ${lang === 'ta' ? 'பதிவுகள்' : 'Entries'}`),
         ],
         bg: '#f8fafc',
       },
       {
         cells: [
           escapeHtml(lang === 'ta' ? 'மொத்த கொள்முதல் பால் அளவு' : 'Total Milk Quantity Collected'),
-          escapeHtml(formatLitres(report.totalLitres)),
+          escapeHtml(formatLitres(disbReport.totalLitres)),
         ],
       },
       {
         cells: [
-          escapeHtml(lang === 'ta' ? 'வங்கி மூலம் வழங்க வேண்டிய மொத்தத் தொகை' : 'Total Amount Payable via Bank'),
-          escapeHtml(formatCurrency(report.totalAmount)),
+          escapeHtml(lang === 'ta' ? 'மொத்த பால் வரவுத் தொகை (Gross Amount)' : 'Total Due Amount (Gross)'),
+          escapeHtml(formatCurrency(disbReport.totalDueAmount)),
+        ],
+        bg: '#f8fafc',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'மொத்த பிடித்தத் தொகை (-)' : 'Total Manual Deductions (-)'),
+          escapeHtml(formatCurrency(disbReport.totalDeductionAmount)),
+        ],
+        color: disbReport.totalDeductionAmount > 0 ? '#b91c1c' : '#475569',
+      },
+      {
+        cells: [
+          escapeHtml(lang === 'ta' ? 'வங்கி மூலம் வழங்க வேண்டிய நிகர பட்டுவாடா' : 'Net Bank Disbursement Amount Payable'),
+          escapeHtml(formatCurrency(disbReport.totalNetPayableAmount)),
         ],
         bg: '#dcfce7',
         color: '#14532d',
@@ -1478,108 +1730,64 @@ export async function generateMemberDisbursementPdf(
     ],
   });
 
-  // 3. Member-wise Aggregated Bank Disbursement Schedule (Bank Name, Account No, IFSC in separate columns)
-  const memberRows =
-    report.rows.length > 0
-      ? report.rows.map((r, i) => ({
-          cells: [
-            escapeHtml(String(i + 1)),
-            escapeHtml(r.memberNo),
-            escapeHtml(r.memberName),
-            escapeHtml(r.bankName || '-'),
-            escapeHtml(r.bankAccountNo || '-'),
-            escapeHtml(r.ifscCode || '-'),
-            escapeHtml(String(r.activeDays)),
-            escapeHtml(formatLitres(r.totalLitres)),
-            escapeHtml(formatCurrency(r.totalAmount)),
-          ],
-          bg: i % 2 === 1 ? '#f8fafc' : '#ffffff',
-        }))
-      : [
-          {
-            cells: [
-              '-',
-              '-',
-              escapeHtml(
-                lang === 'ta'
-                  ? 'இந்தக் காலத்தில் உறுப்பினர் பால் கொள்முதல் பதிவுகள் இல்லை'
-                  : 'No member milk purchases recorded for this interval'
-              ),
-              '-',
-              '-',
-              '-',
-              '0',
-              escapeHtml(formatLitres(0)),
-              escapeHtml(formatCurrency(0)),
-            ],
-          },
-        ];
+  const { section1, section2 } = buildMemberDisbursementPdfSections(disbReport, lang);
 
+  // SECTION 1: Milk Purchase Details, Gross Amount, Deductions, and Net Amount
   builder.addPaginatedTable({
-    title:
-      lang === 'ta'
-        ? 'உறுப்பினர் வாரியான கொள்முதல் & வங்கி பட்டுவாடா பட்டியல்'
-        : 'Member-wise Purchase & Bank Payment Schedule',
-    continuedTitle:
-      lang === 'ta'
-        ? 'உறுப்பினர் வாரியான பட்டுவாடா பட்டியல் (தொடர்ச்சி)'
-        : 'Member-wise Bank Payment Schedule (cont.)',
-    titleColor: '#15803d',
-    headerBg: '#15803d',
-    columns: [
-      { label: lang === 'ta' ? 'வ.எண்' : 'S.No', widthPct: 5, align: 'center' },
-      { label: lang === 'ta' ? 'எண்' : 'Mem No', widthPct: 7, align: 'center' },
-      { label: lang === 'ta' ? 'உறுப்பினர் பெயர்' : 'Member Name', widthPct: 18, align: 'left' },
-      { label: lang === 'ta' ? 'வங்கி பெயர்' : 'Bank Name', widthPct: 13, align: 'left' },
-      { label: lang === 'ta' ? 'கணக்கு எண்' : 'Account No', widthPct: 16, align: 'left' },
-      { label: lang === 'ta' ? 'IFSC' : 'IFSC Code', widthPct: 13, align: 'left' },
-      { label: lang === 'ta' ? 'நாள்' : 'Days', widthPct: 5, align: 'center' },
-      { label: lang === 'ta' ? 'பால் (லி.)' : 'Qty (L)', widthPct: 10, align: 'right' },
-      { label: lang === 'ta' ? 'தொகை (ரூ.)' : 'Payable (₹)', widthPct: 13, align: 'right' },
-    ],
-    rows: memberRows,
-    footerRow: {
-      cells: [
-        '',
-        escapeHtml(String(report.totalMembers)),
-        escapeHtml(lang === 'ta' ? 'மொத்தம் (Grand Total)' : 'Grand Total Payable'),
-        '',
-        '',
-        '',
-        escapeHtml(String(report.totalEntries)),
-        escapeHtml(formatLitres(report.totalLitres)),
-        escapeHtml(formatCurrency(report.totalAmount)),
-      ],
-      bg: '#dcfce7',
-      color: '#14532d',
-    },
+    ...section1,
+    titleColor: '#0e7490',
+    headerBg: '#0e7490',
   });
 
-  if (report.unassignedLitres > 0 || report.unassignedAmount > 0) {
+  if (disbReport.unassignedLitres > 0 || disbReport.unassignedAmount > 0) {
     builder.addHtmlBlock(`
       <div style="margin-top: 6px; margin-bottom: 6px; padding: 6px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 9px; line-height: 1.4; color: #78350f;">
         <strong>${escapeHtml(lang === 'ta' ? 'குறிப்பு (பொது கொள்முதல்)' : 'Note (General / Unassigned Purchase)')}:</strong>
-        ${escapeHtml(formatLitres(report.unassignedLitres))} | ${escapeHtml(formatCurrency(report.unassignedAmount))}
+        ${escapeHtml(formatLitres(disbReport.unassignedLitres))} | ${escapeHtml(formatCurrency(disbReport.unassignedAmount))}
         ${escapeHtml(lang === 'ta' ? 'உறுப்பினர் பெயரில்லாத பொது கொள்முதலாக பதியப்பட்டுள்ளது.' : 'recorded without member assignment during this period.')}
       </div>
     `);
   }
+
+  // SECTION 2: Dedicated Bank Disbursement & Approval Sheet on a fresh page
+  builder.ensureFreshPage();
+
+  if (usedSocietyBanks.length > 0) {
+    addSocietyBankAccountsTable(builder, disbReport.society, lang, usedSocietyBanks);
+  }
+
+  builder.addPaginatedTable({
+    ...section2,
+    titleColor: '#15803d',
+    headerBg: '#15803d',
+  });
+
+  const deductionDetailEn =
+    disbReport.totalDeductionAmount > 0
+      ? ` (Gross Due ${formatCurrency(disbReport.totalDueAmount)} - Deductions ${formatCurrency(disbReport.totalDeductionAmount)})`
+      : '';
+  const deductionDetailTa =
+    disbReport.totalDeductionAmount > 0
+      ? ` (மொத்த வரவு ${formatCurrency(disbReport.totalDueAmount)} - பிடித்தம் ${formatCurrency(disbReport.totalDeductionAmount)})`
+      : '';
 
   builder.addHtmlBlock(`
     <div style="margin-top: 8px; padding: 7px 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 4px; font-size: 9px; line-height: 1.45; color: #14532d;">
       <strong>${escapeHtml(lang === 'ta' ? 'வங்கி பட்டுவாடா சான்று' : 'Bank Disbursement Authorization')}:</strong>
       ${escapeHtml(
         lang === 'ta'
-          ? `மேற்கண்ட ${report.totalMembers} உறுப்பினர்களுக்கு மொத்தம் ${formatCurrency(report.totalAmount)} (${formatLitres(report.totalLitres)}) வங்கி மூலம் பட்டுவாடா செய்ய பரிந்துரைக்கப்படுகிறது.`
-          : `Certified for bank disbursement / NEFT transfer of ${formatCurrency(report.totalAmount)} across ${report.totalMembers} members for ${formatLitres(report.totalLitres)} collected between ${fromDisplay} and ${toDisplay}.`
+          ? `மேற்கண்ட ${disbReport.totalMembers} உறுப்பினர்களுக்கு மொத்தம் ${formatCurrency(disbReport.totalNetPayableAmount)}${deductionDetailTa} (${formatLitres(disbReport.totalLitres)}) வங்கி மூலம் பட்டுவாடா செய்ய செயலாளர் மற்றும் தலைவர் / நிர்வாக அதிகாரி ஒப்புதலுடன் பரிந்துரைக்கப்படுகிறது.`
+          : `Certified and approved for bank disbursement / NEFT transfer of ${formatCurrency(disbReport.totalNetPayableAmount)}${deductionDetailEn} across ${disbReport.totalMembers} members for ${formatLitres(disbReport.totalLitres)} collected between ${fromDisplay} and ${toDisplay}.`
       )}
       ${formatSocietyBankSummaryLine(usedSocietyBanks, lang)}
     </div>
   `);
 
-  builder.addHtmlBlock(buildSignaturesBlockHtml(report.society, lang));
+  builder.addHtmlBlock(
+    buildSignaturesBlockHtml(disbReport.society, lang, { includeExecutiveOfficer: true })
+  );
 
-  return await builder.savePdf(`Member_Disbursement_${report.fromDate}_to_${report.toDate}.pdf`);
+  return await builder.savePdf(`Member_Disbursement_${disbReport.fromDate}_to_${disbReport.toDate}.pdf`);
 }
 
 /**

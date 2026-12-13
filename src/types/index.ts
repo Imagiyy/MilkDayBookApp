@@ -110,6 +110,28 @@ export interface MemberPurchaseReport {
   rows: MemberAggregatedRow[];
 }
 
+export interface MemberDisbursementRow extends MemberAggregatedRow {
+  dueAmount: number;
+  deductionAmount: number;
+  netPayableAmount: number;
+}
+
+export interface MemberDisbursementReport {
+  society?: SocietySettings;
+  fromDate: string;
+  toDate: string;
+  intervalDays: number;
+  totalMembers: number;
+  totalEntries: number;
+  totalLitres: number;
+  totalDueAmount: number;
+  totalDeductionAmount: number;
+  totalNetPayableAmount: number;
+  unassignedLitres: number;
+  unassignedAmount: number;
+  rows: MemberDisbursementRow[];
+}
+
 export interface MemberIncentiveRow extends MemberAggregatedRow {
   incentivePerLitre: number;
   incentiveAmount: number;

@@ -1,4 +1,4 @@
-import { db, getMilkTotals } from '../data/db';
+import { db, getMilkTotals, buildMemberDisbursementReport } from '../data/db';
 import {
   FinancialYear,
   DayEntry,
@@ -6,6 +6,7 @@ import {
   SocietySettings,
   Member,
   MemberPurchaseReport,
+  MemberDisbursementReport,
   MemberIncentiveReport,
   HeadSummary,
 } from '../types';
@@ -194,12 +195,17 @@ function escapeCsvCell(val: string): string {
 }
 
 /**
- * Export 7/10/15-day Member Purchase & Bank Disbursement report to UTF-8 BOM CSV
+ * Export 7/10/15-day Member Purchase & Bank Disbursement report (with deductions) to UTF-8 BOM CSV
  */
 export function exportMemberReportToCsv(
-  report: MemberPurchaseReport,
+  report: MemberPurchaseReport | MemberDisbursementReport,
   lang: 'ta' | 'en' = 'en'
 ): string {
+  const disb =
+    'totalNetPayableAmount' in report
+      ? report
+      : buildMemberDisbursementReport(report, {});
+
   const headers = [
     lang === 'ta' ? 'வ.எண்' : 'S.No',
     lang === 'ta' ? 'உறுப்பினர் எண்' : 'Member No',
@@ -211,11 +217,13 @@ export function exportMemberReportToCsv(
     lang === 'ta' ? 'நாட்கள்' : 'Collection Days',
     lang === 'ta' ? 'பதிவுகள்' : 'Entries',
     lang === 'ta' ? 'மொத்த பால் (லி.)' : 'Total Quantity (Litres)',
-    lang === 'ta' ? 'வழங்க வேண்டிய தொகை (ரூ.)' : 'Payable Amount (INR)',
+    lang === 'ta' ? 'மொத்த தொகை (ரூ.)' : 'Due Amount (INR)',
+    lang === 'ta' ? 'பிடித்தம் (ரூ.)' : 'Deduction (INR)',
+    lang === 'ta' ? 'பட்டுவாடா தொகை (ரூ.)' : 'Disbursement Amount (INR)',
   ];
 
   const rows: string[][] = [headers];
-  report.rows.forEach((r, idx) => {
+  disb.rows.forEach((r, idx) => {
     rows.push([
       String(idx + 1),
       escapeCsvCell(r.memberNo),
@@ -227,7 +235,9 @@ export function exportMemberReportToCsv(
       String(r.activeDays),
       String(r.entriesCount),
       r.totalLitres.toFixed(2),
-      r.totalAmount.toFixed(2),
+      r.dueAmount.toFixed(2),
+      r.deductionAmount.toFixed(2),
+      r.netPayableAmount.toFixed(2),
     ]);
   });
 
@@ -240,9 +250,11 @@ export function exportMemberReportToCsv(
     '',
     '',
     '',
-    String(report.totalEntries),
-    report.totalLitres.toFixed(2),
-    report.totalAmount.toFixed(2),
+    String(disb.totalEntries),
+    disb.totalLitres.toFixed(2),
+    disb.totalDueAmount.toFixed(2),
+    disb.totalDeductionAmount.toFixed(2),
+    disb.totalNetPayableAmount.toFixed(2),
   ]);
 
   return '\uFEFF' + rows.map(r => r.join(',')).join('\n');

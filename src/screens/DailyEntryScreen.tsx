@@ -9,6 +9,7 @@ import {
   updateFinancialYearOpeningBalance,
   repairFinancialYearBalances,
   getMembersForSociety,
+  getSavedOtherHeadDescriptions,
 } from '../data/db';
 import { CREDIT_HEADS, DEBIT_HEADS } from '../data/accountHeads';
 import { DayEntry, EntryStatus, MilkExtraEntry, Member, MemberPurchaseEntry } from '../types';
@@ -19,6 +20,7 @@ import { NegativeBalanceModal } from '../components/NegativeBalanceModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { FormulaInput } from '../components/FormulaInput';
 import { MemberSelect } from '../components/MemberSelect';
+import { OtherHeadSelect } from '../components/OtherHeadSelect';
 import { MemberFormModal } from '../components/MemberFormModal';
 import {
   Save,
@@ -62,6 +64,10 @@ export const DailyEntryScreen: React.FC = () => {
   const [dayEntry, setDayEntry] = useState<DayEntry | null>(null);
   const [allDaysInYear, setAllDaysInYear] = useState<DayEntry[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [savedOtherHeads, setSavedOtherHeads] = useState<{ credit: string[]; debit: string[] }>({
+    credit: [],
+    debit: [],
+  });
   const [headAmounts, setHeadAmounts] = useState<Record<string, { amount: number; description?: string }>>({});
   const [savedOpeningOnApril1, setSavedOpeningOnApril1] = useState<number>(0);
   const [savingOpening, setSavingOpening] = useState(false);
@@ -97,15 +103,17 @@ export const DailyEntryScreen: React.FC = () => {
       try {
         await repairFinancialYearBalances(currentFinancialYear.id);
         const targetSocietyId = currentSociety?.id || currentFinancialYear.societyId || societySettings?.id;
-        const [days, societyMembers] = await Promise.all([
+        const [days, societyMembers, otherDescriptions] = await Promise.all([
           db.dayEntries
             .where('financialYearId')
             .equals(currentFinancialYear.id)
             .sortBy('date'),
           targetSocietyId ? getMembersForSociety(targetSocietyId) : Promise.resolve([]),
+          getSavedOtherHeadDescriptions(targetSocietyId, currentFinancialYear.id),
         ]);
         setAllDaysInYear(days);
         setMembers(societyMembers);
+        setSavedOtherHeads(otherDescriptions);
 
         const targetDate = selectedDate || currentFinancialYear.startDate;
         let entry = days.find(d => d.date === targetDate);
@@ -567,7 +575,13 @@ export const DailyEntryScreen: React.FC = () => {
       };
 
       const result = await saveDayEntryWithHeads(entryToSave, headAmounts);
-      
+
+      const refreshedOtherHeads = await getSavedOtherHeadDescriptions(
+        entryToSave.societyId || currentSociety?.id || currentFinancialYear.societyId,
+        currentFinancialYear.id
+      );
+      setSavedOtherHeads(refreshedOtherHeads);
+
       // Update local state
       setDayEntry(prev => (prev ? { ...entryToSave, closingBalance: result.closingBalance } : null));
       if (isAprilFirst) {
@@ -1660,15 +1674,15 @@ export const DailyEntryScreen: React.FC = () => {
                         <span className="font-mono font-bold text-xs bg-emerald-100 text-emerald-800 px-2 py-1 rounded-md shrink-0">
                           {index === 0 ? 'C17' : `C17.${index + 1}`}
                         </span>
-                        <input
-                          type="text"
-                          disabled={isLocked}
+                        <OtherHeadSelect
                           value={currentDesc}
-                          onChange={e => handleHeadDescChange(key, e.target.value)}
+                          options={savedOtherHeads.credit}
+                          disabled={isLocked}
+                          hasError={isError}
+                          theme="emerald"
+                          language={language}
                           placeholder={`${t('customHeadName')} * (எ.கா. பழைய சாக்கு விற்பனை)`}
-                          className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                            isError ? 'border-red-400 bg-red-50 focus:ring-red-400' : 'border-slate-300 bg-white focus:ring-emerald-500'
-                          } focus:outline-none`}
+                          onChange={val => handleHeadDescChange(key, val)}
                         />
                       </div>
 
@@ -1846,15 +1860,15 @@ export const DailyEntryScreen: React.FC = () => {
                         <span className="font-mono font-bold text-xs bg-red-100 text-red-800 px-2 py-1 rounded-md shrink-0">
                           {index === 0 ? 'D29' : `D29.${index + 1}`}
                         </span>
-                        <input
-                          type="text"
-                          disabled={isLocked}
+                        <OtherHeadSelect
                           value={currentDesc}
-                          onChange={e => handleHeadDescChange(key, e.target.value)}
+                          options={savedOtherHeads.debit}
+                          disabled={isLocked}
+                          hasError={isError}
+                          theme="red"
+                          language={language}
                           placeholder={`${t('customHeadName')} * (எ.கா. கொடி நாள் நிதி / வெள்ளை அடித்தல்)`}
-                          className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                            isError ? 'border-red-400 bg-red-50 focus:ring-red-400' : 'border-slate-300 bg-white focus:ring-red-500'
-                          } focus:outline-none`}
+                          onChange={val => handleHeadDescChange(key, val)}
                         />
                       </div>
 

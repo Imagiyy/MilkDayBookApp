@@ -13,6 +13,8 @@ import {
   Member,
   MemberPurchaseEntry,
   MemberPurchaseReport,
+  MemberDisbursementReport,
+  MemberDisbursementRow,
   MemberAggregatedRow,
   MemberReportDailyItem,
   MemberIncentiveReport,
@@ -1230,6 +1232,56 @@ export async function getMemberPurchaseReport(
 }
 
 /**
+ * Compute per-member manual deductions and final net bank disbursement amounts
+ * from an aggregated MemberPurchaseReport.
+ */
+export function buildMemberDisbursementReport(
+  purchaseReport: MemberPurchaseReport,
+  deductionsByMemberKey: Record<string, number> = {}
+): MemberDisbursementReport {
+  const rows: MemberDisbursementRow[] = purchaseReport.rows.map(r => {
+    const rawDed = deductionsByMemberKey[r.key] ?? 0;
+    if (!Number.isFinite(rawDed) || rawDed < 0) {
+      throw new Error(`Invalid deduction amount for ${r.memberNo} - ${r.memberName}.`);
+    }
+    const dueAmount = round2(r.totalAmount);
+    const deductionAmount = round2(rawDed);
+    if (deductionAmount - dueAmount > 0.005) {
+      throw new Error(
+        `Deduction (${deductionAmount.toFixed(2)}) exceeds due amount (${dueAmount.toFixed(2)}) for ${r.memberNo} - ${r.memberName}.`
+      );
+    }
+    const netPayableAmount = new Decimal(dueAmount).sub(deductionAmount).toNumber();
+    return {
+      ...r,
+      dueAmount,
+      deductionAmount,
+      netPayableAmount,
+    };
+  });
+
+  const totalDueAmount = safeSum(rows.map(r => r.dueAmount));
+  const totalDeductionAmount = safeSum(rows.map(r => r.deductionAmount));
+  const totalNetPayableAmount = safeSum(rows.map(r => r.netPayableAmount));
+
+  return {
+    society: purchaseReport.society,
+    fromDate: purchaseReport.fromDate,
+    toDate: purchaseReport.toDate,
+    intervalDays: purchaseReport.intervalDays,
+    totalMembers: purchaseReport.totalMembers,
+    totalEntries: purchaseReport.totalEntries,
+    totalLitres: purchaseReport.totalLitres,
+    totalDueAmount,
+    totalDeductionAmount,
+    totalNetPayableAmount,
+    unassignedLitres: purchaseReport.unassignedLitres,
+    unassignedAmount: purchaseReport.unassignedAmount,
+    rows,
+  };
+}
+
+/**
  * Compute common per-litre member incentive payout from an aggregated MemberPurchaseReport.
  */
 export function buildMemberIncentiveReport(
@@ -1283,5 +1335,44 @@ export async function getMemberIncentiveReport(
   }
   const purchaseReport = await getMemberPurchaseReport(societyId, fromDate, toDate);
   return buildMemberIncentiveReport(purchaseReport, incentivePerLitre);
+}
+
+/**
+ * Collect distinct previously entered custom head descriptions across all days
+ * for Other Credit Receipts (C17 / C17_*) and Other Debit Payments (D29 / D29_*).
+ */
+export async function getSavedOtherHeadDescriptions(
+  societyId?: number,
+  financialYearId?: number
+): Promise<{ credit: string[]; debit: string[] }> {
+  let records: DayHeadAmount[] = [];
+  if (societyId) {
+    records = await db.dayHeadAmounts.where('societyId').equals(societyId).toArray();
+  }
+  if (records.length === 0 && financialYearId) {
+    records = await db.dayHeadAmounts.where('financialYearId').equals(financialYearId).toArray();
+  }
+
+  // Process newest records first so the latest capitalization/spelling is kept on dedupe
+  const ordered = [...records].sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
+  const creditMap = new Map<string, string>();
+  const debitMap = new Map<string, string>();
+
+  for (const r of ordered) {
+    const cleaned = (r.description || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    const normKey = cleaned.toLowerCase();
+    if (r.headCode === 'C17' || r.headCode.startsWith('C17_')) {
+      if (!creditMap.has(normKey)) creditMap.set(normKey, cleaned);
+    } else if (r.headCode === 'D29' || r.headCode.startsWith('D29_')) {
+      if (!debitMap.has(normKey)) debitMap.set(normKey, cleaned);
+    }
+  }
+
+  const byLabel = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  return {
+    credit: Array.from(creditMap.values()).sort(byLabel),
+    debit: Array.from(debitMap.values()).sort(byLabel),
+  };
 }
 
