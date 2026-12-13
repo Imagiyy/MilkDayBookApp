@@ -3,12 +3,12 @@
 
 Offline-first desktop and Android accounting suite built with Electron, React, TypeScript, Dexie.js, and Capacitor for Primary Milk Producers Cooperative Societies (MPCS).
 
-[![Version](https://img.shields.io/badge/Version-v1.1.2-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.2)
-[![Visibility](https://img.shields.io/badge/Repo-Private%20Source-334155?style=for-the-badge)](#license--contact)
+[![Version](https://img.shields.io/badge/Version-v1.1.2-15803d?style=for-the-badge)](https://github.com/Imagiyy/MilkDayBookApp/releases/tag/v1.1.2)
+[![Visibility](https://img.shields.io/badge/Repo-Public%20Source-15803d?style=for-the-badge)](#license--contact)
 [![Tests](https://img.shields.io/badge/Vitest-36%20Passing-0f766e?style=for-the-badge)](#quickstart)
 [![License](https://img.shields.io/badge/Copyright-Imagiyy%202026-475569?style=for-the-badge)](#license--contact)
 
-![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/download/v1.1.2/milk-day-book-hero.png)
+![Milk Day Book Daily Entry screen showing 1 April Opening Balance, manual milk entries, and formula calculations](https://github.com/Imagiyy/MilkDayBookApp/releases/download/v1.1.2/milk-day-book-hero.png)
 
 ---
 
@@ -17,7 +17,7 @@ Offline-first desktop and Android accounting suite built with Electron, React, T
 Prerequisites: **Node.js ≥ 22** and **npm ≥ 9**.
 
 ```bash
-# 1. Clone private source repository and install packages
+# 1. Clone source repository and install packages
 git clone https://github.com/Imagiyy/MilkDayBookApp.git
 cd MilkDayBookApp && npm install
 
@@ -100,5 +100,5 @@ npm run build:apk             # Sync Capacitor assets & assemble debug APK into 
 ## 📄 License & Contact
 
 **All Rights Reserved © 2026 Imagiyy** (`package.json` marked `"private": true`).  
-Public compiled binaries are published at [Imagiyy/MilkDayBook-Desktop-Android](https://github.com/Imagiyy/MilkDayBook-Desktop-Android/releases/tag/v1.1.2).  
+Pre-built desktop & Android binaries are published in [GitHub Releases (v1.1.2)](https://github.com/Imagiyy/MilkDayBookApp/releases/tag/v1.1.2).  
 **Maintainer:** Imagiyy · **Direct Contact:** [zuwiabrar@gmail.com](mailto:zuwiabrar@gmail.com)
